@@ -25,6 +25,14 @@ export function ChangeEmailForm() {
         verify the new address before the change is completed.
       </p>
 
+      <p className={styles.description} role="note">
+        <strong>Important: Confirm both email addresses.</strong>{" "}
+        To complete your email change, open the confirmation email sent
+        to your current email address and the confirmation email sent to
+        your new email address. Your profile email will not update until
+        both confirmations are completed.
+      </p>
+
       <form action={formAction} className={styles.form}>
         <div className={styles.field}>
           <label className={styles.label} htmlFor="currentPassword">
