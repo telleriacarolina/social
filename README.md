@@ -236,11 +236,11 @@ The `/api/health` endpoint is a basic application liveness check. It does not ve
 
 ## Contributing
 
-### Server-only application email (Resend and Amazon SES)
+### Server-only application email (Resend)
 
 The reusable `sendEmail({ to, subject, text })` helper in
-`src/lib/email/index.ts` selects the configured server-side email
-transport. Import it only from trusted server application code. Its
+`src/lib/email/index.ts` sends application email through Resend. Import it
+only from trusted server application code. Its
 `server-only` boundary prevents client imports; it is not a Server Action or
 a public email endpoint.
 
@@ -261,13 +261,6 @@ Use a sender address belonging to your verified domain, for example:
 `notifications@your-verified-domain.com`
 
 This is an example only. It is not a configured or verified sender.
-
-#### Amazon SES configuration
-
-Set `EMAIL_PROVIDER=ses`, `AWS_REGION`, and `SES_FROM_EMAIL`.
-The AWS SDK uses its default credential provider chain. Configure AWS
-credentials through the deployment's approved identity mechanism; never
-commit access keys or secrets.
 
 #### Local development setup
 
@@ -310,9 +303,6 @@ replacement.
 
 | Variable | Purpose |
 | --- | --- |
-| `EMAIL_PROVIDER` | Email provider: `resend` (default) or `ses` |
-| `AWS_REGION` | AWS region used by SES |
-| `SES_FROM_EMAIL` | Verified sender address for SES |
 | `RESEND_ALLOW_TEST_SENDER` | Preview-only Resend test-sender opt-in; false by default |
 | `RESEND_API_KEY` | Resend API key with permission to send email |
 | `RESEND_FROM_EMAIL` | Sender email address on a domain verified in Resend |
@@ -338,8 +328,7 @@ not automatically retry requests, avoiding accidental duplicate messages.
 
 After a successful password update, Social attempts a best-effort
 password-change notification to the authenticated account's email address.
-A delivery failure does not undo the password update. The provider is selected
-with `EMAIL_PROVIDER` (`resend` or `ses`).
+A delivery failure does not undo the password update. Application notifications are sent through Resend.
 
 Email changes use Supabase Auth's double-confirmation workflow: both the
 current and new email addresses must be confirmed before the account email
@@ -349,8 +338,7 @@ email transport documented here.
 Supabase signup confirmation and password-reset behavior remain unchanged.
 Email-change verification uses Supabase Auth's separate confirmation workflow.
 
-Automated mailer tests mock provider requests (Resend `fetch` and the SES
-SDK); they do not send real emails.
+Automated mailer tests mock Resend requests; they do not send real emails.
 
 Contributions, ideas, bug reports, and suggestions are welcome as the project develops.
 
