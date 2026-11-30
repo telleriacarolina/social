@@ -236,12 +236,13 @@ The `/api/health` endpoint is a basic application liveness check. It does not ve
 
 ## Contributing
 
-### Server-only application email (Resend)
+### Server-only application email (Resend and Amazon SES)
 
 The reusable `sendEmail({ to, subject, text })` helper in
-`src/lib/email/resend.ts` uses native server-side fetch. Import it only from
-trusted server application code. Its `server-only` boundary prevents client
-imports; it is not a Server Action or a public email endpoint.
+`src/lib/email/index.ts` selects the configured server-side email
+transport. Import it only from trusted server application code. Its
+`server-only` boundary prevents client imports; it is not a Server Action or
+a public email endpoint.
 
 Do not expose arbitrary recipients through a route or form. Callers must
 authorize the business operation and choose the recipient server-side.
@@ -260,6 +261,13 @@ Use a sender address belonging to your verified domain, for example:
 `notifications@your-verified-domain.com`
 
 This is an example only. It is not a configured or verified sender.
+
+#### Amazon SES configuration
+
+Set `EMAIL_PROVIDER=ses`, `AWS_REGION`, and `SES_FROM_EMAIL`.
+The AWS SDK uses its default credential provider chain. Configure AWS
+credentials through the deployment's approved identity mechanism; never
+commit access keys or secrets.
 
 #### Local development setup
 
@@ -302,15 +310,21 @@ replacement.
 
 | Variable | Purpose |
 | --- | --- |
+| `EMAIL_PROVIDER` | Email provider: `resend` (default) or `ses` |
+| `AWS_REGION` | AWS region used by SES |
+| `SES_FROM_EMAIL` | Verified sender address for SES |
+| `RESEND_ALLOW_TEST_SENDER` | Preview-only Resend test-sender opt-in; false by default |
 | `RESEND_API_KEY` | Resend API key with permission to send email |
 | `RESEND_FROM_EMAIL` | Sender email address on a domain verified in Resend |
 
-The helper requires both variables. It trims surrounding whitespace from the
-API key and rejects missing or invalid configuration before making a request.
+The Resend transport requires both Resend variables. It trims surrounding
+whitespace from the API key and rejects missing or invalid configuration
+before making a request.
 
-Do not use `onboarding@resend.dev` as a production sender. The helper rejects
-the Resend test domain. Actual delivery requires a verified sending domain
-and a valid sender address accepted by Resend.
+Do not use `onboarding@resend.dev` as a production sender. The Resend
+transport rejects the test domain outside its explicitly permitted Preview
+configuration. Actual delivery requires a verified sending domain and a
+valid sender address accepted by Resend.
 
 #### Helper behavior and limitations
 
@@ -322,15 +336,21 @@ status.
 It does not log credentials, message content, or provider responses. It does
 not automatically retry requests, avoiding accidental duplicate messages.
 
-This PR provides reusable email infrastructure only. It does not add a public
-email endpoint, signup notification, or application-specific email trigger.
-A trusted server-side caller must be implemented separately before an
-application workflow can send messages.
+After a successful password update, Social attempts a best-effort
+password-change notification to the authenticated account's email address.
+A delivery failure does not undo the password update. The provider is selected
+with `EMAIL_PROVIDER` (`resend` or `ses`).
 
-Supabase signup confirmation, password reset, and existing Supabase Auth
-email behavior remain unchanged.
+Email changes use Supabase Auth's double-confirmation workflow: both the
+current and new email addresses must be confirmed before the account email
+changes. These confirmation messages are separate from the application
+email transport documented here.
 
-Automated mailer tests mock `fetch`; they do not send real emails.
+Supabase signup confirmation and password-reset behavior remain unchanged.
+Email-change verification uses Supabase Auth's separate confirmation workflow.
+
+Automated mailer tests mock provider requests (Resend `fetch` and the SES
+SDK); they do not send real emails.
 
 Contributions, ideas, bug reports, and suggestions are welcome as the project develops.
 
