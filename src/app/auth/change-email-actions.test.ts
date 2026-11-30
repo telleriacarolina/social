@@ -105,6 +105,10 @@ function createClient(options: {
 describe("changeEmailAction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+
+    delete process.env.VERCEL_ENV;
+    delete process.env.VERCEL_URL;
+
     process.env.NEXT_PUBLIC_APP_URL = "https://social.example.com";
   });
 
@@ -121,6 +125,42 @@ describe("changeEmailAction", () => {
       email: CURRENT_EMAIL,
       password: CURRENT_PASSWORD,
     });
+
+    expect(updateUserMock).toHaveBeenCalledWith(
+      { email: NEW_EMAIL },
+      {
+        emailRedirectTo:
+          "https://social.example.com/auth/callback?next=/profile?email=confirmation",
+      },
+    );
+  });
+
+  it("uses the current Vercel Preview deployment for the verification callback", async () => {
+    process.env.VERCEL_ENV = "preview";
+    process.env.VERCEL_URL =
+      "social-git-feat-password-chan-a23ee6-telleriacarolinas-projects.vercel.app";
+
+    const { updateUserMock } = createClient();
+
+    await changeEmailAction({}, createForm());
+
+    expect(updateUserMock).toHaveBeenCalledWith(
+      { email: NEW_EMAIL },
+      {
+        emailRedirectTo:
+          "https://social-git-feat-password-chan-a23ee6-telleriacarolinas-projects.vercel.app/auth/callback?next=/profile?email=confirmation",
+      },
+    );
+  });
+
+  it("continues using the configured app URL in Production", async () => {
+    process.env.VERCEL_ENV = "production";
+    process.env.VERCEL_URL =
+      "social-git-feat-password-chan-a23ee6-telleriacarolinas-projects.vercel.app";
+
+    const { updateUserMock } = createClient();
+
+    await changeEmailAction({}, createForm());
 
     expect(updateUserMock).toHaveBeenCalledWith(
       { email: NEW_EMAIL },
@@ -203,7 +243,9 @@ describe("changeEmailAction", () => {
       }),
     );
 
-    expect(result.error).toContain("different from your current one");
+    expect(result.error).toContain(
+      "different from your current one",
+    );
   });
 
   it("maps the database email-change rate limit errors safely", async () => {

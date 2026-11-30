@@ -9,6 +9,36 @@ function getFormValue(formData: FormData, name: string): string {
 }
 
 function getAppUrl(): string {
+  // Use the deployment that initiated the request for every Vercel Preview.
+  if (process.env.VERCEL_ENV === "preview") {
+    const deploymentUrl = process.env.VERCEL_URL;
+
+    if (!deploymentUrl) {
+      throw new Error("Vercel Preview URL is not configured.");
+    }
+
+    // VERCEL_URL is a hostname without protocol or path.
+    // Only allow Vercel-generated deployment hostnames.
+    const previewUrl = new URL(`https://${deploymentUrl}`);
+
+    if (
+      previewUrl.protocol !== "https:" ||
+      previewUrl.hostname !== deploymentUrl ||
+      !previewUrl.hostname.endsWith(".vercel.app") ||
+      previewUrl.port ||
+      previewUrl.pathname !== "/" ||
+      previewUrl.search ||
+      previewUrl.hash ||
+      previewUrl.username ||
+      previewUrl.password
+    ) {
+      throw new Error("Vercel Preview URL is invalid.");
+    }
+
+    return previewUrl.origin;
+  }
+
+  // Production and local development use the configured application URL.
   const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
 
   if (!configuredUrl) {
@@ -34,7 +64,8 @@ function getAppUrl(): string {
 
 function getSafeEmailChangeError(error: unknown): string {
   const message =
-    typeof error === "object" && error !== null &&
+    typeof error === "object" &&
+    error !== null &&
     "message" in error &&
     typeof error.message === "string"
       ? error.message
@@ -120,12 +151,12 @@ export async function changeEmailAction(
 
     if (currentUser.email.toLowerCase() === newEmail) {
       return {
-        error: "Your new email address must be different from your current one.",
+        error:
+          "Your new email address must be different from your current one.",
       };
     }
 
-    // Re-authenticate with the account's current email and supplied password.
-    // The resulting user ID must match the existing authenticated session.
+    // Re-authenticate and ensure the authenticated user matches the session.
     const { data: passwordAuthData, error: passwordAuthError } =
       await supabase.auth.signInWithPassword({
         email: currentUser.email,
