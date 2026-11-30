@@ -26,11 +26,10 @@ export function ChangeEmailForm() {
       </p>
 
       <p className={styles.description} role="note">
-        <strong>Important: Confirm both email addresses.</strong>{" "}
-        To complete your email change, open the confirmation email sent
-        to your current email address and the confirmation email sent to
-        your new email address. Your profile email will not update until
-        both confirmations are completed.
+        <strong>Important:</strong>{" "}
+        To complete the change, confirm the verification emails sent to
+        both your current email address and your new email address. Your
+        profile email will update only after both confirmations are completed.
       </p>
 
       <form action={formAction} className={styles.form}>
