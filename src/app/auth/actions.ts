@@ -83,7 +83,11 @@ function getAppUrl(): string {
     url.protocol === "http:" &&
     (url.hostname === "localhost" || url.hostname === "127.0.0.1");
 
-  if ((!isHttps && !isLocalHttp) || url.username || url.password) {
+  if (url.username || url.password) {
+    throw new Error("Application URL must not contain credentials.");
+  }
+
+  if (!isHttps && !isLocalHttp) {
     throw new Error("Application URL must use HTTPS.");
   }
 
