@@ -50,7 +50,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: social_rate_limit_test
         ports:
           - 5432:5432
@@ -64,7 +64,7 @@ jobs:
       PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGUSER: postgres
-      PGPASSWORD: postgres
+      PGPASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
       PGDATABASE: social_rate_limit_test
       ACCOUNT_CHANGE_LIMIT_TEST_CI: "true"
 
