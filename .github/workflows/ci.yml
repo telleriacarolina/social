@@ -63,3 +63,54 @@ jobs:
 
       - name: Run TypeScript checks
         run: npm run typecheck
+
+  account-change-rate-limits:
+    name: Test account-change rate limits
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: social_rate_limit_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d social_rate_limit_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: social_rate_limit_test
+      ACCOUNT_CHANGE_LIMIT_TEST_CI: "true"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Create isolated Supabase Auth test schema
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -f scripts/account-change-limit-ci-bootstrap.sql
+
+      - name: Apply account-change rate-limit migration
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261122133305_enforce_account_change_limits.sql
+
+      - name: Run account-change rate-limit regression tests
+        run: |
+          bash -n scripts/test-account-change-limits.sh
+          ./scripts/test-account-change-limits.sh

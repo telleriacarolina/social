@@ -1,188 +1,236 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
-if ! command -v psql >/dev/null 2>&1; then
-  echo "psql is required to run account-change limit tests" >&2
+# Local and explicitly opted-in CI regression tests for account-change limits.
+# Sequential tests are rolled back. The concurrency fixture is deleted on exit.
+
+: "${PGHOST:=/tmp}"
+: "${PGPORT:=55432}"
+: "${PGUSER:=postgres}"
+: "${PGDATABASE:=social_rate_limit_test}"
+export PGHOST PGPORT PGUSER PGDATABASE
+
+LOCAL_TEST_TARGET=false
+CI_TEST_TARGET=false
+
+if [[ "$PGHOST" == "/tmp" && "$PGPORT" == "55432" ]]; then
+  LOCAL_TEST_TARGET=true
+fi
+
+# GitHub Actions must explicitly opt in to its isolated PostgreSQL service.
+if [[ "${CI:-}" == "true" &&
+      "${ACCOUNT_CHANGE_LIMIT_TEST_CI:-}" == "true" &&
+      "$PGHOST" == "127.0.0.1" &&
+      "$PGPORT" == "5432" ]]; then
+  CI_TEST_TARGET=true
+fi
+
+if [[ "$PGDATABASE" != "social_rate_limit_test" ||
+      ( "$LOCAL_TEST_TARGET" != "true" && "$CI_TEST_TARGET" != "true" ) ]]; then
+  printf 'Refusing to run: expected the isolated local test DB or explicitly opted-in CI DB.\n' >&2
+  exit 2
+fi
+
+PSQL=(psql -X -v ON_ERROR_STOP=1 -q)
+
+# Confirm this is the expected isolated database and that required objects exist.
+"${PSQL[@]}" <<'SQL'
+DO $guard$
+BEGIN
+  IF current_database() <> 'social_rate_limit_test' THEN
+    RAISE EXCEPTION 'Unexpected database: %', current_database();
+  END IF;
+  IF to_regclass('auth.users') IS NULL
+     OR to_regclass('private.account_change_events') IS NULL
+     OR to_regprocedure('private.enforce_account_change_limits()') IS NULL THEN
+    RAISE EXCEPTION 'Required account-change rate-limit objects are missing';
+  END IF;
+END
+$guard$;
+SQL
+
+printf '%s\n' 'Running transactional rate-limit tests...'
+"${PSQL[@]}" <<'SQL'
+BEGIN;
+
+DO $success_and_noop$
+DECLARE
+  v_user uuid := gen_random_uuid();
+  v_events bigint;
+BEGIN
+  INSERT INTO auth.users (id, email, encrypted_password)
+  VALUES (v_user, 'limit-test-' || v_user || '@example.invalid', 'test-password-0');
+
+  UPDATE auth.users
+  SET email = 'limit-test-updated-' || v_user || '@example.invalid'
+  WHERE id = v_user;
+
+  UPDATE auth.users
+  SET encrypted_password = 'test-password-1'
+  WHERE id = v_user;
+
+  SELECT count(*) INTO v_events
+  FROM private.account_change_events
+  WHERE user_id = v_user;
+
+  IF v_events <> 2 THEN
+    RAISE EXCEPTION 'Expected 2 audit events after successful email/password changes; got %', v_events;
+  END IF;
+
+  -- No-op updates must not create audit events.
+  UPDATE auth.users
+  SET email = email, encrypted_password = encrypted_password
+  WHERE id = v_user;
+
+  SELECT count(*) INTO v_events
+  FROM private.account_change_events
+  WHERE user_id = v_user;
+
+  IF v_events <> 2 THEN
+    RAISE EXCEPTION 'No-op updates changed audit count; expected 2, got %', v_events;
+  END IF;
+END
+$success_and_noop$;
+
+CREATE FUNCTION pg_temp.assert_limit_rejected(
+  p_change_type text,
+  p_window text,
+  p_seed_count integer,
+  p_expected_message text
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $test$
+DECLARE
+  v_user uuid := gen_random_uuid();
+  v_email text := 'limit-test-' || gen_random_uuid() || '@example.invalid';
+  v_password text := 'test-password-initial';
+  v_actual_message text;
+  v_events bigint;
+  v_expected_email text;
+  v_expected_password text;
+BEGIN
+  INSERT INTO auth.users (id, email, encrypted_password)
+  VALUES (v_user, v_email, v_password);
+
+  INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+  SELECT
+    v_user,
+    p_change_type,
+    CASE p_window
+      WHEN '24h' THEN clock_timestamp() - interval '1 hour'
+      WHEN '14d' THEN clock_timestamp() - interval '2 days'
+      WHEN '31d' THEN clock_timestamp() - interval '20 days'
+      ELSE NULL
+    END
+  FROM generate_series(1, p_seed_count);
+
+  v_expected_email := v_email;
+  v_expected_password := v_password;
+
+  BEGIN
+    IF p_change_type = 'email' THEN
+      UPDATE auth.users
+      SET email = 'limit-test-rejected-' || v_user || '@example.invalid'
+      WHERE id = v_user;
+    ELSE
+      UPDATE auth.users
+      SET encrypted_password = 'test-password-rejected'
+      WHERE id = v_user;
+    END IF;
+
+    RAISE EXCEPTION 'Expected limit rejection %, but update succeeded', p_expected_message;
+  EXCEPTION
+    WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_actual_message = MESSAGE_TEXT;
+      IF v_actual_message <> p_expected_message THEN
+        RAISE EXCEPTION 'Expected error %, got %', p_expected_message, v_actual_message;
+      END IF;
+  END;
+
+  IF (SELECT email FROM auth.users WHERE id = v_user) IS DISTINCT FROM v_expected_email
+     OR (SELECT encrypted_password FROM auth.users WHERE id = v_user) IS DISTINCT FROM v_expected_password THEN
+    RAISE EXCEPTION 'Rejected % update changed auth.users row', p_change_type;
+  END IF;
+
+  SELECT count(*) INTO v_events
+  FROM private.account_change_events
+  WHERE user_id = v_user AND change_type = p_change_type;
+
+  IF v_events <> p_seed_count THEN
+    RAISE EXCEPTION 'Rejected % update changed audit count: expected %, got %', p_change_type, p_seed_count, v_events;
+  END IF;
+END
+$test$;
+
+-- Email: 2/24h, 4/14d, 5/31d.
+SELECT pg_temp.assert_limit_rejected('email', '24h', 2, 'EMAIL_CHANGE_LIMIT_24H');
+SELECT pg_temp.assert_limit_rejected('email', '14d', 4, 'EMAIL_CHANGE_LIMIT_14D');
+SELECT pg_temp.assert_limit_rejected('email', '31d', 5, 'EMAIL_CHANGE_LIMIT_31D');
+
+-- Password: 4/24h, 8/14d, 10/31d. Resets use the same encrypted_password update.
+SELECT pg_temp.assert_limit_rejected('password', '24h', 4, 'PASSWORD_CHANGE_LIMIT_24H');
+SELECT pg_temp.assert_limit_rejected('password', '14d', 8, 'PASSWORD_CHANGE_LIMIT_14D');
+SELECT pg_temp.assert_limit_rejected('password', '31d', 10, 'PASSWORD_CHANGE_LIMIT_31D');
+
+ROLLBACK;
+SQL
+
+printf '%s\n' 'Sequential tests passed.'
+printf '%s\n' 'Running concurrent email-change test...'
+
+CONCURRENCY_USER="$("${PSQL[@]}" -Atc "INSERT INTO auth.users (id, email, encrypted_password) VALUES (gen_random_uuid(), 'limit-concurrency-' || gen_random_uuid() || '@example.invalid', 'test-password') RETURNING id;")"
+if [[ -z "$CONCURRENCY_USER" ]]; then
+  printf 'Could not create concurrency fixture user.\n' >&2
   exit 1
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MIGRATION_PATH="$REPO_ROOT/supabase/migrations/20261122133305_enforce_account_change_limits.sql"
+cleanup() {
+  if [[ -n "${CONCURRENCY_USER:-}" ]]; then
+    "${PSQL[@]}" -c "DELETE FROM auth.users WHERE id = '${CONCURRENCY_USER}'::uuid;" >/dev/null 2>&1 || true
+  fi
+  rm -f "${TMP_A:-}" "${TMP_B:-}"
+}
+trap cleanup EXIT INT TERM
 
-if [ ! -f "$MIGRATION_PATH" ]; then
-  echo "Migration not found: $MIGRATION_PATH" >&2
+"${PSQL[@]}" -c "INSERT INTO private.account_change_events (user_id, change_type, changed_at) VALUES ('${CONCURRENCY_USER}'::uuid, 'email', clock_timestamp() - interval '1 hour');" >/dev/null
+
+TMP_A="$(mktemp)"
+TMP_B="$(mktemp)"
+
+set +e
+"${PSQL[@]}" -c "SELECT pg_sleep(0.3); UPDATE auth.users SET email = 'concurrency-a-${CONCURRENCY_USER}@example.invalid' WHERE id = '${CONCURRENCY_USER}'::uuid;" >"$TMP_A" 2>&1 &
+PID_A=$!
+"${PSQL[@]}" -c "SELECT pg_sleep(0.3); UPDATE auth.users SET email = 'concurrency-b-${CONCURRENCY_USER}@example.invalid' WHERE id = '${CONCURRENCY_USER}'::uuid;" >"$TMP_B" 2>&1 &
+PID_B=$!
+wait "$PID_A"
+STATUS_A=$?
+wait "$PID_B"
+STATUS_B=$?
+set -e
+
+SUCCESS_COUNT=0
+FAIL_COUNT=0
+[[ "$STATUS_A" -eq 0 ]] && SUCCESS_COUNT=$((SUCCESS_COUNT + 1)) || FAIL_COUNT=$((FAIL_COUNT + 1))
+[[ "$STATUS_B" -eq 0 ]] && SUCCESS_COUNT=$((SUCCESS_COUNT + 1)) || FAIL_COUNT=$((FAIL_COUNT + 1))
+
+if [[ "$SUCCESS_COUNT" -ne 1 || "$FAIL_COUNT" -ne 1 ]]; then
+  printf 'Concurrency test expected one success and one rejection; statuses were A=%s B=%s.\n' "$STATUS_A" "$STATUS_B" >&2
+  cat "$TMP_A" "$TMP_B" >&2
   exit 1
 fi
 
-DB_NAME="${ACCOUNT_CHANGE_LIMITS_DB_NAME:-social_rate_limit_test}"
-DB_USER="${POSTGRES_USER:-postgres}"
-DB_HOST="${POSTGRES_HOST:-127.0.0.1}"
-DB_PORT="${POSTGRES_PORT:-5432}"
-DB_PASSWORD="${POSTGRES_PASSWORD:-}"
-
-DB_AUTH="$DB_USER"
-if [ -n "$DB_PASSWORD" ]; then
-  DB_AUTH="$DB_USER:$DB_PASSWORD"
+if ! grep -q 'EMAIL_CHANGE_LIMIT_24H' "$TMP_A" "$TMP_B"; then
+  printf 'Concurrency test rejection did not report EMAIL_CHANGE_LIMIT_24H.\n' >&2
+  cat "$TMP_A" "$TMP_B" >&2
+  exit 1
 fi
 
-DB_URL="${ACCOUNT_CHANGE_LIMITS_DB_URL:-postgresql://$DB_AUTH@$DB_HOST:$DB_PORT/$DB_NAME}"
-PSQL=(psql "$DB_URL" -v ON_ERROR_STOP=1 -X -q)
+FINAL_EVENT_COUNT="$("${PSQL[@]}" -Atc "SELECT count(*) FROM private.account_change_events WHERE user_id = '${CONCURRENCY_USER}'::uuid AND change_type = 'email';")"
+if [[ "$FINAL_EVENT_COUNT" != "2" ]]; then
+  printf 'Concurrency test expected 2 total email audit events (one seed + one success), got %s.\n' "$FINAL_EVENT_COUNT" >&2
+  exit 1
+fi
 
-TEST_USER_ID="00000000-0000-0000-0000-000000000001"
-
-run_sql() {
-  "${PSQL[@]}" -c "$1" >/dev/null
-}
-
-expect_rejected() {
-  local sql="$1"
-  local expected="$2"
-
-  local output
-  if output=$("${PSQL[@]}" -c "$sql" 2>&1); then
-    echo "Expected rejection but update succeeded: $expected" >&2
-    exit 1
-  fi
-
-  if [[ "$output" != *"$expected"* ]]; then
-    echo "Expected error '$expected' but got:" >&2
-    echo "$output" >&2
-    exit 1
-  fi
-}
-
-prepare_database() {
-  run_sql "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if; end \$\$;"
-  run_sql "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if; end \$\$;"
-  run_sql "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if; end \$\$;"
-
-  run_sql "drop schema if exists private cascade;"
-  run_sql "drop schema if exists auth cascade;"
-  run_sql "create schema auth;"
-  run_sql "create table auth.users (id uuid primary key, email text not null, encrypted_password text not null);"
-
-  "${PSQL[@]}" -f "$MIGRATION_PATH" >/dev/null
-
-  run_sql "insert into auth.users (id, email, encrypted_password) values ('$TEST_USER_ID', 'initial@example.com', 'password-hash-0');"
-}
-
-reset_state() {
-  run_sql "truncate private.account_change_events;"
-  run_sql "update auth.users set email = 'initial@example.com', encrypted_password = 'password-hash-0' where id = '$TEST_USER_ID';"
-}
-
-seed_events() {
-  local change_type="$1"
-  local count_24h="$2"
-  local count_14d="$3"
-  local count_31d="$4"
-
-  local i
-  for ((i=1; i<=count_24h; i++)); do
-    run_sql "insert into private.account_change_events (user_id, change_type, changed_at) values ('$TEST_USER_ID', '$change_type', clock_timestamp() - interval '$i hour');"
-  done
-
-  for ((i=1; i<=count_14d; i++)); do
-    run_sql "insert into private.account_change_events (user_id, change_type, changed_at) values ('$TEST_USER_ID', '$change_type', clock_timestamp() - interval '$((i + 2)) day');"
-  done
-
-  for ((i=1; i<=count_31d; i++)); do
-    run_sql "insert into private.account_change_events (user_id, change_type, changed_at) values ('$TEST_USER_ID', '$change_type', clock_timestamp() - interval '$((i + 20)) day');"
-  done
-}
-
-run_sequential_rejection_tests() {
-  reset_state
-  seed_events email 2 0 0
-  expect_rejected "update auth.users set email = 'limit24h@example.com' where id = '$TEST_USER_ID';" "EMAIL_CHANGE_LIMIT_24H"
-
-  reset_state
-  seed_events email 0 4 0
-  expect_rejected "update auth.users set email = 'limit14d@example.com' where id = '$TEST_USER_ID';" "EMAIL_CHANGE_LIMIT_14D"
-
-  reset_state
-  seed_events email 0 0 5
-  expect_rejected "update auth.users set email = 'limit31d@example.com' where id = '$TEST_USER_ID';" "EMAIL_CHANGE_LIMIT_31D"
-
-  reset_state
-  seed_events password 4 0 0
-  expect_rejected "update auth.users set encrypted_password = 'password-hash-1' where id = '$TEST_USER_ID';" "PASSWORD_CHANGE_LIMIT_24H"
-
-  reset_state
-  seed_events password 0 8 0
-  expect_rejected "update auth.users set encrypted_password = 'password-hash-2' where id = '$TEST_USER_ID';" "PASSWORD_CHANGE_LIMIT_14D"
-
-  reset_state
-  seed_events password 0 0 10
-  expect_rejected "update auth.users set encrypted_password = 'password-hash-3' where id = '$TEST_USER_ID';" "PASSWORD_CHANGE_LIMIT_31D"
-
-  echo "All six sequential rate-limit rejection tests passed."
-}
-
-run_concurrency_test() {
-  reset_state
-  seed_events email 1 0 0
-
-  local tmpdir
-  tmpdir=$(mktemp -d)
-
-  (
-    if "${PSQL[@]}" -c "update auth.users set email = 'concurrent-a@example.com' where id = '$TEST_USER_ID';" >"$tmpdir/a.out" 2>"$tmpdir/a.err"; then
-      echo 0 >"$tmpdir/a.status"
-    else
-      echo $? >"$tmpdir/a.status"
-    fi
-  ) &
-  local pid_a=$!
-
-  (
-    if "${PSQL[@]}" -c "update auth.users set email = 'concurrent-b@example.com' where id = '$TEST_USER_ID';" >"$tmpdir/b.out" 2>"$tmpdir/b.err"; then
-      echo 0 >"$tmpdir/b.status"
-    else
-      echo $? >"$tmpdir/b.status"
-    fi
-  ) &
-  local pid_b=$!
-
-  wait "$pid_a" || true
-  wait "$pid_b" || true
-
-  local status_a status_b
-  status_a=$(cat "$tmpdir/a.status")
-  status_b=$(cat "$tmpdir/b.status")
-
-  if ! { [ "$status_a" -eq 0 ] && [ "$status_b" -ne 0 ]; } && ! { [ "$status_a" -ne 0 ] && [ "$status_b" -eq 0 ]; }; then
-    echo "Expected exactly one concurrent email update to succeed. status_a=$status_a status_b=$status_b" >&2
-    exit 1
-  fi
-
-  if [ "$status_a" -ne 0 ] && ! grep -q "EMAIL_CHANGE_LIMIT_24H" "$tmpdir/a.err"; then
-    echo "Unexpected concurrent failure output for update A:" >&2
-    cat "$tmpdir/a.err" >&2
-    exit 1
-  fi
-
-  if [ "$status_b" -ne 0 ] && ! grep -q "EMAIL_CHANGE_LIMIT_24H" "$tmpdir/b.err"; then
-    echo "Unexpected concurrent failure output for update B:" >&2
-    cat "$tmpdir/b.err" >&2
-    exit 1
-  fi
-
-  local event_count
-  event_count=$("${PSQL[@]}" -t -A -c "select count(*) from private.account_change_events where user_id = '$TEST_USER_ID' and change_type = 'email' and changed_at >= clock_timestamp() - interval '24 hours';")
-
-  if [ "$event_count" -ne 2 ]; then
-    echo "Expected 2 total email-change events in 24h after concurrency test, found $event_count" >&2
-    exit 1
-  fi
-
-  rm -rf "$tmpdir"
-
-  echo "Concurrent email-change test passed: exactly one concurrent change succeeded."
-}
-
-prepare_database
-run_sequential_rejection_tests
-run_concurrency_test
-
-echo "All account-change rate-limit tests passed."
+printf '%s\n' 'Concurrency test passed: exactly one concurrent change succeeded and one was rejected.'
+printf '%s\n' 'All account-change rate-limit tests passed.'
