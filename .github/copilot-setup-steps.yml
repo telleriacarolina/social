@@ -1,3 +1,9 @@
 model: claude-opus-4.8
 reasoning_effort: none
 
+clients:
+  github/code-scanning:
+    model: claude-opus-4.8
+    reasoning_effort: none
+
+
