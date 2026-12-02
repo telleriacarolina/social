@@ -21,13 +21,21 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE SCHEMA auth;
 
+-- Support both Supabase JWT claim formats in isolated CI.
 CREATE OR REPLACE FUNCTION auth.uid()
 RETURNS uuid
 LANGUAGE sql
 STABLE
-AS $$
-  SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-$$;
+AS $function$
+  SELECT coalesce(
+    nullif(current_setting('request.jwt.claim.sub', true), ''),
+    nullif(
+      (nullif(current_setting('request.jwt.claims', true), '')::jsonb)
+        ->> 'sub',
+      ''
+    )
+  )::uuid;
+$function$;
 
 CREATE TABLE auth.users (
   id uuid PRIMARY KEY,
