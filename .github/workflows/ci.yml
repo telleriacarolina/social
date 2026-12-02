@@ -16,6 +16,20 @@ jobs:
   validate:
     name: Validate application
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: social_rate_limit_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d social_rate_limit_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Check out repository
@@ -34,6 +48,15 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Run account-change limit tests
+        env:
+          ACCOUNT_CHANGE_LIMITS_DB_NAME: social_rate_limit_test
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: 5432
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        run: scripts/test-account-change-limits.sh
 
       - name: Build application
         run: npm run build
