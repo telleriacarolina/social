@@ -26,3 +26,14 @@ CREATE TABLE auth.users (
   email text,
   encrypted_password text
 );
+
+CREATE FUNCTION auth.uid()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT NULLIF(
+    pg_catalog.current_setting('request.jwt.claim.sub', true),
+    ''
+  )::uuid;
+$$;

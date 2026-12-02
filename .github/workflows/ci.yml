@@ -82,10 +82,12 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 \
             -f scripts/account-change-limit-ci-bootstrap.sql
 
-      - name: Apply account-change rate-limit migration
+      - name: Apply account-change rate-limit migrations
         run: |
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261122133305_enforce_account_change_limits.sql
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261202120000_add_password_change_limit_status_rpc.sql
 
       - name: Run account-change rate-limit regression tests
         run: |
