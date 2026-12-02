@@ -217,6 +217,24 @@ export async function requestPasswordResetAction(
   }
 }
 
+function getSafePasswordChangeLimitMessage(
+  limitCode: unknown,
+): string | null {
+  switch (limitCode) {
+    case "PASSWORD_CHANGE_LIMIT_24H":
+      return "You have reached the password-change limit for the last 24 hours.";
+
+    case "PASSWORD_CHANGE_LIMIT_14D":
+      return "You have reached the password-change limit for the last 14 days.";
+
+    case "PASSWORD_CHANGE_LIMIT_31D":
+      return "You have reached the password-change limit for the last 31 days.";
+
+    default:
+      return null;
+  }
+}
+
 export async function updatePasswordAction(
   _previousState: AuthActionState,
   formData: FormData,
@@ -245,6 +263,34 @@ export async function updatePasswordAction(
       };
     }
 
+    // This lookup is informational only. The database trigger remains the
+    // authoritative check and protects concurrent password updates.
+    const getPasswordChangeLimitMessage =
+      async (): Promise<string | null> => {
+        try {
+          const { data, error } = await supabase.rpc(
+            "get_current_password_change_limit",
+          );
+
+          if (error) {
+            return null;
+          }
+
+          return getSafePasswordChangeLimitMessage(data);
+        } catch {
+          return null;
+        }
+      };
+
+    // Avoid attempting an update when the caller is already over a limit.
+    // If this lookup fails, continue: the database trigger still enforces it.
+    const preflightLimitMessage =
+      await getPasswordChangeLimitMessage();
+
+    if (preflightLimitMessage) {
+      return { error: preflightLimitMessage };
+    }
+
     let accountEmail: string | undefined;
 
     try {
@@ -261,8 +307,14 @@ export async function updatePasswordAction(
     const { error } = await supabase.auth.updateUser({ password });
 
     if (error) {
+      // Supabase Auth may wrap the database trigger exception in a generic
+      // Auth error. Recheck the caller's status through the scoped RPC.
+      const limitMessage = await getPasswordChangeLimitMessage();
+
       return {
-        error: "Unable to update your password. Please try again.",
+        error:
+          limitMessage ??
+          "Unable to update your password. Please try again.",
       };
     }
 

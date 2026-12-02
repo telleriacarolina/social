@@ -240,6 +240,10 @@ describe("updatePasswordAction", () => {
       email?: string | undefined;
       updateError?: Error | null;
       userError?: Error | null;
+      rpcResponses?: Array<{
+        data: unknown;
+        error: Error | null;
+      }>;
     } = {},
   ) {
     const email = Object.prototype.hasOwnProperty.call(options, "email")
@@ -247,6 +251,16 @@ describe("updatePasswordAction", () => {
       : accountEmail;
 
     const { updateError = null, userError = null } = options;
+    const rpcResponses = [...(options.rpcResponses ?? [])];
+
+    const rpcMock = vi.fn().mockImplementation(async () => {
+      return (
+        rpcResponses.shift() ?? {
+          data: null,
+          error: null,
+        }
+      );
+    });
 
     const getClaimsMock = vi.fn().mockResolvedValue({
       data: { claims: { sub: "authenticated-user-id" } },
@@ -270,9 +284,15 @@ describe("updatePasswordAction", () => {
         getUser: getUserMock,
         updateUser: updateUserMock,
       },
+      rpc: rpcMock,
     });
 
-    return { getClaimsMock, getUserMock, updateUserMock };
+    return {
+      getClaimsMock,
+      getUserMock,
+      updateUserMock,
+      rpcMock,
+    };
   }
 
   function createPasswordForm(
@@ -335,6 +355,68 @@ describe("updatePasswordAction", () => {
     expect(sendEmailMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ to: "attacker-controlled@example.com" }),
     );
+  });
+
+  it.each([
+    {
+      code: "PASSWORD_CHANGE_LIMIT_24H",
+      expected:
+        "You have reached the password-change limit for the last 24 hours.",
+    },
+    {
+      code: "PASSWORD_CHANGE_LIMIT_14D",
+      expected:
+        "You have reached the password-change limit for the last 14 days.",
+    },
+    {
+      code: "PASSWORD_CHANGE_LIMIT_31D",
+      expected:
+        "You have reached the password-change limit for the last 31 days.",
+    },
+  ])(
+    "maps confirmed RPC limit $code after a generic Auth failure",
+    async ({ code, expected }) => {
+      const { updateUserMock, rpcMock } = createPasswordUpdateClient({
+        updateError: new Error("Database error updating user"),
+        rpcResponses: [
+          { data: null, error: null },
+          { data: code, error: null },
+        ],
+      });
+
+      const result = await updatePasswordAction(
+        {},
+        createPasswordForm(),
+      );
+
+      expect(result.error).toBe(expected);
+      expect(updateUserMock).toHaveBeenCalledOnce();
+      expect(rpcMock).toHaveBeenCalledTimes(2);
+      expect(rpcMock).toHaveBeenCalledWith(
+        "get_current_password_change_limit",
+      );
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an already rate-limited password update before calling Auth", async () => {
+    const { updateUserMock, rpcMock } = createPasswordUpdateClient({
+      rpcResponses: [
+        { data: "PASSWORD_CHANGE_LIMIT_24H", error: null },
+      ],
+    });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(),
+    );
+
+    expect(result.error).toBe(
+      "You have reached the password-change limit for the last 24 hours.",
+    );
+    expect(rpcMock).toHaveBeenCalledOnce();
+    expect(updateUserMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
   it("does not send a notification when the password update fails", async () => {
