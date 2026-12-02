@@ -47,11 +47,10 @@ function getAppUrl(): string {
 
   const url = new URL(configuredUrl);
 
-  if (
-    url.protocol !== "https:" &&
-    url.hostname !== "localhost" &&
-    url.hostname !== "127.0.0.1"
-  ) {
+  const isLocalhost =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1";
+
+  if (url.protocol !== "https:" && !(isLocalhost && url.protocol === "http:")) {
     throw new Error("Application URL must use HTTPS.");
   }
 
