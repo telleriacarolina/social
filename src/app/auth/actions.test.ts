@@ -84,6 +84,60 @@ describe("signUpAction", () => {
     });
   });
 
+  it("rejects non-HTTP(S) localhost URLs before contacting Supabase", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "ftp://localhost";
+
+    const formData = new FormData();
+    formData.set("email", "new@example.com");
+    formData.set("password", "StrongPassword123!");
+
+    const result = await signUpAction({}, formData);
+
+    expect(result.error).toBe(
+      "Account creation is temporarily unavailable. Please try again.",
+    );
+    expect(createClientMock).not.toHaveBeenCalled();
+  });
+
+  it("allows HTTP only for the loopback development host", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "http://127.0.0.1:3000";
+    const signUpMock = vi.fn().mockResolvedValue({
+      data: { user: null, session: null },
+      error: null,
+    });
+    createClientMock.mockResolvedValue({ auth: { signUp: signUpMock } });
+
+    const formData = new FormData();
+    formData.set("email", "new@example.com");
+    formData.set("password", "StrongPassword123!");
+
+    await signUpAction({}, formData);
+
+    expect(signUpMock).toHaveBeenCalledWith({
+      email: "new@example.com",
+      password: "StrongPassword123!",
+      options: {
+        emailRedirectTo: "http://127.0.0.1:3000/auth/callback?next=/profile",
+      },
+    });
+  });
+
+  it("rejects application URLs containing embedded credentials", async () => {
+    process.env.NEXT_PUBLIC_APP_URL =
+      "https://user:password@social.example.com";
+
+    const formData = new FormData();
+    formData.set("email", "new@example.com");
+    formData.set("password", "StrongPassword123!");
+
+    const result = await signUpAction({}, formData);
+
+    expect(result.error).toBe(
+      "Account creation is temporarily unavailable. Please try again.",
+    );
+    expect(createClientMock).not.toHaveBeenCalled();
+  });
+
   it("returns the same neutral response for new and already-registered emails", async () => {
     const signUpMock = vi
       .fn()
