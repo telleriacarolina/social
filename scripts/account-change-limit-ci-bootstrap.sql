@@ -17,6 +17,8 @@ BEGIN
 END
 $roles$;
 
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 CREATE SCHEMA auth;
 
 CREATE TABLE auth.users (
