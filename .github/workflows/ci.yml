@@ -50,7 +50,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: social_rate_limit_test
         ports:
           - 5432:5432
@@ -64,7 +64,6 @@ jobs:
       PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGUSER: postgres
-      PGPASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
       PGDATABASE: social_rate_limit_test
       ACCOUNT_CHANGE_LIMIT_TEST_CI: "true"
 
@@ -86,6 +85,7 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261122133305_enforce_account_change_limits.sql
+
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261202120000_add_password_change_limit_status_rpc.sql
 
