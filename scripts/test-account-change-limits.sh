@@ -75,7 +75,7 @@ BEGIN
         SELECT 1
         FROM pg_options_to_table(p.proconfig) option
         WHERE option.option_name = 'search_path'
-          AND option.option_value = ''
+          AND btrim(option.option_value, '"') = ''
       )
   ) THEN
     RAISE EXCEPTION 'Password-limit RPC must be SECURITY DEFINER with empty search_path';
@@ -91,7 +91,7 @@ BEGIN
         SELECT 1
         FROM pg_options_to_table(p.proconfig) option
         WHERE option.option_name = 'search_path'
-          AND option.option_value = ''
+          AND btrim(option.option_value, '"') = ''
       )
   ) THEN
     RAISE EXCEPTION 'Rate-limit trigger must be SECURITY DEFINER with empty search_path';
