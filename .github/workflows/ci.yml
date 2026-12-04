@@ -89,7 +89,22 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261202120000_add_password_change_limit_status_rpc.sql
 
-      - name: Run account-change rate-limit regression tests
+      - name: Run existing account-change rate-limit regression tests
         run: |
           bash -n scripts/test-account-change-limits.sh
-          ./scripts/test-account-change-limits.sh
+          bash scripts/test-account-change-limits.sh
+
+      - name: Test actual database-role authorization
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -f scripts/test-account-change-role-security.sql
+
+      - name: Test rolling-window boundary behavior
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -f scripts/test-account-change-boundaries.sql
+
+      - name: Test concurrent password and combined account changes
+        run: |
+          bash -n scripts/test-account-change-concurrency.sh
+          bash scripts/test-account-change-concurrency.sh
