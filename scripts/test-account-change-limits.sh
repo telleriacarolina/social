@@ -13,10 +13,20 @@ export PGHOST PGPORT PGUSER PGDATABASE
 
 LOCAL_TEST_TARGET=false
 CI_TEST_TARGET=false
+HELIUM_LOCAL_TEST_TARGET=false
 
 if [[ ( "$PGHOST" == "/tmp" && "$PGPORT" == "55432" ) ||
       ( "$PGHOST" == "/var/run/postgresql" && "$PGPORT" == "5432" ) ]]; then
   LOCAL_TEST_TARGET=true
+fi
+
+# Replit's verified PostgreSQL connection uses the helium Unix-socket endpoint.
+# Require an explicit opt-in and verify the actual connection below.
+if [[ "${ACCOUNT_CHANGE_LIMIT_TEST_LOCAL:-}" == "true" &&
+      "$PGHOST" == "helium" &&
+      "$PGPORT" == "5432" ]]; then
+  LOCAL_TEST_TARGET=true
+  HELIUM_LOCAL_TEST_TARGET=true
 fi
 
 # GitHub Actions must explicitly opt in to its isolated PostgreSQL service.
@@ -34,6 +44,28 @@ if [[ "$PGDATABASE" != "social_rate_limit_test" ||
 fi
 
 PSQL=(psql -X -v ON_ERROR_STOP=1 -q)
+
+# The helium exception is valid only when PostgreSQL confirms a Unix-socket
+# connection to the exact disposable database and expected server port.
+if [[ "$HELIUM_LOCAL_TEST_TARGET" == "true" ]]; then
+  "${PSQL[@]}" <<'SQL'
+DO $connection_guard$
+BEGIN
+  IF current_database() <> 'social_rate_limit_test' THEN
+    RAISE EXCEPTION 'Unexpected database for helium local test connection';
+  END IF;
+
+  IF current_setting('port') <> '5432' THEN
+    RAISE EXCEPTION 'Unexpected PostgreSQL port for helium local test connection';
+  END IF;
+
+  IF inet_client_addr() IS NOT NULL OR inet_server_addr() IS NOT NULL THEN
+    RAISE EXCEPTION 'The helium local test connection must use a Unix socket';
+  END IF;
+END
+$connection_guard$;
+SQL
+fi
 
 # Confirm the target database and all migration objects before running tests.
 "${PSQL[@]}" <<'SQL'
