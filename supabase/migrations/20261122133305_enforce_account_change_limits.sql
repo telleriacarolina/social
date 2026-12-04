@@ -63,7 +63,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_now timestamptz := clock_timestamp();
+  v_now timestamptz;
 
   v_email_changed boolean;
   v_password_changed boolean;
@@ -88,6 +88,10 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(new.id::text, 0)
   );
+
+  -- Capture the window and audit timestamp only after the per-user lock is held,
+  -- so lock wait time cannot backdate the cutoff or audit record.
+  v_now := pg_catalog.clock_timestamp();
 
   -- Email limits are based on completed email changes only.
   if v_email_changed then
