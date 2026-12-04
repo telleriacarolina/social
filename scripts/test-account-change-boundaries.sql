@@ -52,7 +52,7 @@ BEGIN
   INSERT INTO auth.users (id, email, encrypted_password)
   VALUES (v_user_id, v_original_email, 'boundary-password-initial');
 
-  INSERT INTO private.account_change_events (
+  INSERT INTO account_security.account_change_events (
     user_id,
     change_type,
     changed_at
@@ -114,7 +114,7 @@ BEGIN
 
   SELECT count(*)
   INTO v_event_count
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user_id
     AND change_type = p_change_type;
 

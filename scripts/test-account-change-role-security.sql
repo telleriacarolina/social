@@ -1,4 +1,4 @@
--- Exercise account-change RPC and private audit-table permissions as real
+-- Exercise account-change RPC and account_security audit-table permissions as real
 -- application roles. This runs only in the isolated account-change test DB.
 
 BEGIN;
@@ -16,7 +16,7 @@ BEGIN
 
   -- Four recent password events should make the authenticated caller's
   -- informational RPC return the 24-hour limit token.
-  INSERT INTO private.account_change_events (
+  INSERT INTO account_security.account_change_events (
     user_id,
     change_type,
     changed_at
@@ -57,11 +57,11 @@ BEGIN
 
   BEGIN
     PERFORM 1
-    FROM private.account_change_events
+    FROM account_security.account_change_events
     LIMIT 1;
 
     RAISE EXCEPTION
-      'authenticated unexpectedly read private.account_change_events';
+      'authenticated unexpectedly read account_security.account_change_events';
   EXCEPTION
     WHEN insufficient_privilege THEN
       NULL;
@@ -71,7 +71,7 @@ $authenticated$;
 
 RESET ROLE;
 
--- anon must neither execute the RPC nor read the private audit table.
+-- anon must neither execute the RPC nor read the account_security audit table.
 SET LOCAL ROLE anon;
 
 DO $anon$
@@ -88,11 +88,11 @@ BEGIN
 
   BEGIN
     PERFORM 1
-    FROM private.account_change_events
+    FROM account_security.account_change_events
     LIMIT 1;
 
     RAISE EXCEPTION
-      'anon unexpectedly read private.account_change_events';
+      'anon unexpectedly read account_security.account_change_events';
   EXCEPTION
     WHEN insufficient_privilege THEN
       NULL;
@@ -103,7 +103,7 @@ $anon$;
 RESET ROLE;
 
 -- service_role is deliberately not granted this informational RPC or
--- direct access to the private audit table.
+-- direct access to the account_security audit table.
 SET LOCAL ROLE service_role;
 
 DO $service_role$
@@ -120,11 +120,11 @@ BEGIN
 
   BEGIN
     PERFORM 1
-    FROM private.account_change_events
+    FROM account_security.account_change_events
     LIMIT 1;
 
     RAISE EXCEPTION
-      'service_role unexpectedly read private.account_change_events';
+      'service_role unexpectedly read account_security.account_change_events';
   EXCEPTION
     WHEN insufficient_privilege THEN
       NULL;

@@ -38,8 +38,8 @@ BEGIN
   END IF;
 
   IF to_regclass('auth.users') IS NULL
-     OR to_regclass('private.account_change_events') IS NULL
-     OR to_regprocedure('private.enforce_account_change_limits()') IS NULL THEN
+     OR to_regclass('account_security.account_change_events') IS NULL
+     OR to_regprocedure('account_security.enforce_account_change_limits()') IS NULL THEN
     RAISE EXCEPTION 'Required account-change rate-limit objects are missing';
   END IF;
 END
@@ -124,7 +124,7 @@ run_concurrency_case() {
     password)
       # Three existing events leave one successful password update available.
       "${PSQL[@]}" -c "
-        INSERT INTO private.account_change_events (
+        INSERT INTO account_security.account_change_events (
           user_id, change_type, changed_at
         )
         SELECT
@@ -150,7 +150,7 @@ run_concurrency_case() {
       # One email and three password events leave one combined update
       # available under both 24-hour limits.
       "${PSQL[@]}" -c "
-        INSERT INTO private.account_change_events (
+        INSERT INTO account_security.account_change_events (
           user_id, change_type, changed_at
         )
         VALUES (
@@ -159,7 +159,7 @@ run_concurrency_case() {
           clock_timestamp() - interval '1 hour'
         );
 
-        INSERT INTO private.account_change_events (
+        INSERT INTO account_security.account_change_events (
           user_id, change_type, changed_at
         )
         SELECT
@@ -313,14 +313,14 @@ run_concurrency_case() {
 
   email_event_count="$("${PSQL[@]}" -Atc "
     SELECT count(*)
-    FROM private.account_change_events
+    FROM account_security.account_change_events
     WHERE user_id = '${CONCURRENCY_USER}'::uuid
       AND change_type = 'email';
   ")"
 
   password_event_count="$("${PSQL[@]}" -Atc "
     SELECT count(*)
-    FROM private.account_change_events
+    FROM account_security.account_change_events
     WHERE user_id = '${CONCURRENCY_USER}'::uuid
       AND change_type = 'password';
   ")"

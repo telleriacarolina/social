@@ -17,15 +17,15 @@
 -- The audit record and Auth update share one transaction. If the Auth
 -- update fails, the audit insert is rolled back as well.
 
--- Keep account-change records outside the API-exposed public schema.
-create schema if not exists private;
+-- Keep account-change records in a dedicated, non-reusable security schema.
+-- This migration intentionally refuses to operate if the schema already exists,
+-- so an unrelated application schema can never receive its ownership changes.
+create schema account_security authorization postgres;
 
-alter schema private owner to postgres;
+revoke all on schema account_security from public;
+revoke all on schema account_security from anon, authenticated, service_role;
 
-revoke all on schema private from public;
-revoke all on schema private from anon, authenticated, service_role;
-
-create table private.account_change_events (
+create table account_security.account_change_events (
   id bigint generated always as identity primary key,
   user_id uuid not null
     references auth.users (id)
@@ -35,31 +35,31 @@ create table private.account_change_events (
   changed_at timestamptz not null default clock_timestamp()
 );
 
-comment on table private.account_change_events is
+comment on table account_security.account_change_events is
   'Private audit log used to enforce rolling email and password change limits.';
 
-comment on column private.account_change_events.change_type is
+comment on column account_security.account_change_events.change_type is
   'The completed account change: email or password.';
 
-comment on column private.account_change_events.changed_at is
+comment on column account_security.account_change_events.changed_at is
   'Database timestamp when the completed account change was recorded.';
 
 create index account_change_events_user_type_time_idx
-  on private.account_change_events (
+  on account_security.account_change_events (
     user_id,
     change_type,
     changed_at desc
   );
 
-alter table private.account_change_events owner to postgres;
-alter table private.account_change_events enable row level security;
+alter table account_security.account_change_events owner to postgres;
+alter table account_security.account_change_events enable row level security;
 
 -- No application role may read or modify the audit records directly.
-revoke all on table private.account_change_events
+revoke all on table account_security.account_change_events
   from public, anon, authenticated, service_role;
 
 -- Enforce limits in the same transaction as the Auth update.
-create or replace function private.enforce_account_change_limits()
+create or replace function account_security.enforce_account_change_limits()
 returns trigger
 language plpgsql
 security definer
@@ -109,7 +109,7 @@ begin
         where changed_at >= v_now - interval '31 days'
       )
     into v_24h, v_14d, v_31d
-    from private.account_change_events
+    from account_security.account_change_events
     where user_id = new.id
       and change_type = 'email'
       and changed_at >= v_now - interval '31 days';
@@ -147,7 +147,7 @@ begin
         where changed_at >= v_now - interval '31 days'
       )
     into v_24h, v_14d, v_31d
-    from private.account_change_events
+    from account_security.account_change_events
     where user_id = new.id
       and change_type = 'password'
       and changed_at >= v_now - interval '31 days';
@@ -174,7 +174,7 @@ begin
   -- Record only changes that have passed all applicable limits.
   -- These inserts roll back automatically if the Auth update fails.
   if v_email_changed then
-    insert into private.account_change_events (
+    insert into account_security.account_change_events (
       user_id,
       change_type,
       changed_at
@@ -187,7 +187,7 @@ begin
   end if;
 
   if v_password_changed then
-    insert into private.account_change_events (
+    insert into account_security.account_change_events (
       user_id,
       change_type,
       changed_at
@@ -204,10 +204,10 @@ end;
 $$;
 
 -- Ensure the trigger and audit object execute under the trusted migration owner.
-alter function private.enforce_account_change_limits() owner to postgres;
+alter function account_security.enforce_account_change_limits() owner to postgres;
 
 -- The function is intended to run only through the Auth database trigger.
-revoke all on function private.enforce_account_change_limits()
+revoke all on function account_security.enforce_account_change_limits()
   from public, anon, authenticated, service_role;
 
 -- Run before Auth persists a changed email or password hash.
@@ -215,4 +215,4 @@ create trigger enforce_account_change_limits
 before update of email, encrypted_password
 on auth.users
 for each row
-execute function private.enforce_account_change_limits();
+execute function account_security.enforce_account_change_limits();

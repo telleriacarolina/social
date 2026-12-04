@@ -76,8 +76,8 @@ BEGIN
   END IF;
 
   IF to_regclass('auth.users') IS NULL
-     OR to_regclass('private.account_change_events') IS NULL
-     OR to_regprocedure('private.enforce_account_change_limits()') IS NULL
+     OR to_regclass('account_security.account_change_events') IS NULL
+     OR to_regprocedure('account_security.enforce_account_change_limits()') IS NULL
      OR to_regprocedure('public.get_current_password_change_limit()') IS NULL THEN
     RAISE EXCEPTION 'Required account-change rate-limit objects are missing';
   END IF;
@@ -93,7 +93,7 @@ BEGIN;
 DO $privileges$
 DECLARE
   v_rpc_oid oid := 'public.get_current_password_change_limit()'::regprocedure;
-  v_trigger_oid oid := 'private.enforce_account_change_limits()'::regprocedure;
+  v_trigger_oid oid := 'account_security.enforce_account_change_limits()'::regprocedure;
   v_role text;
   v_privilege text;
   v_has_privilege boolean;
@@ -159,14 +159,14 @@ BEGIN
     RAISE EXCEPTION 'Unexpected user-ID accepting RPC overload exists';
   END IF;
 
-  IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'private')
+  IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'account_security')
      <> 'postgres' THEN
-    RAISE EXCEPTION 'private schema must be owned by postgres';
+    RAISE EXCEPTION 'account_security schema must be owned by postgres';
   END IF;
 
   IF (SELECT pg_get_userbyid(relowner)
       FROM pg_class
-      WHERE oid = 'private.account_change_events'::regclass)
+      WHERE oid = 'account_security.account_change_events'::regclass)
      <> 'postgres' THEN
     RAISE EXCEPTION 'account-change audit table must be owned by postgres';
   END IF;
@@ -174,7 +174,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_class
-    WHERE oid = 'private.account_change_events'::regclass
+    WHERE oid = 'account_security.account_change_events'::regclass
       AND relrowsecurity
   ) THEN
     RAISE EXCEPTION 'account-change audit table must enable RLS';
@@ -205,11 +205,11 @@ BEGIN
     RAISE EXCEPTION 'BEFORE trigger enforce_account_change_limits is missing';
   END IF;
 
-  -- App roles must not access the private schema, audit table, or trigger function.
+  -- App roles must not access the account_security schema, audit table, or trigger function.
   FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
-    IF has_schema_privilege(v_role, 'private', 'USAGE')
-       OR has_schema_privilege(v_role, 'private', 'CREATE') THEN
-      RAISE EXCEPTION '% has privileges on the private schema', v_role;
+    IF has_schema_privilege(v_role, 'account_security', 'USAGE')
+       OR has_schema_privilege(v_role, 'account_security', 'CREATE') THEN
+      RAISE EXCEPTION '% has privileges on the account_security schema', v_role;
     END IF;
 
     FOREACH v_privilege IN ARRAY ARRAY[
@@ -217,11 +217,11 @@ BEGIN
     ] LOOP
       v_has_privilege := has_table_privilege(
         v_role,
-        'private.account_change_events',
+        'account_security.account_change_events',
         v_privilege
       );
       IF v_has_privilege THEN
-        RAISE EXCEPTION '% has % on private account-change audit table',
+        RAISE EXCEPTION '% has % on account_security account-change audit table',
           v_role, v_privilege;
       END IF;
     END LOOP;
@@ -258,7 +258,7 @@ BEGIN
     (v_user_id, 'rpc-test-' || v_user_id || '@example.invalid', 'test-password'),
     (v_other_user_id, 'rpc-test-' || v_other_user_id || '@example.invalid', 'test-password');
 
-  INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+  INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
   SELECT v_user_id, 'password', clock_timestamp() - interval '1 hour'
   FROM generate_series(1, 4);
 
@@ -321,7 +321,7 @@ BEGIN
   WHERE id = v_user;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user;
   IF v_events <> 2 THEN
     RAISE EXCEPTION 'Expected 2 events after separate changes; got %', v_events;
@@ -334,7 +334,7 @@ BEGIN
   WHERE id = v_user;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user;
   IF v_events <> 4 THEN
     RAISE EXCEPTION 'Combined update should create 2 events; total expected 4, got %', v_events;
@@ -346,7 +346,7 @@ BEGIN
   WHERE id = v_user;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user;
   IF v_events <> 4 THEN
     RAISE EXCEPTION 'No-op update changed audit count; expected 4, got %', v_events;
@@ -373,7 +373,7 @@ BEGIN
   INSERT INTO auth.users (id, email, encrypted_password)
   VALUES (v_user, v_email, v_password);
 
-  INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+  INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
   SELECT
     v_user,
     p_change_type,
@@ -411,7 +411,7 @@ BEGIN
   END IF;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user AND change_type = p_change_type;
   IF v_events <> p_seed_count THEN
     RAISE EXCEPTION 'Rejected % update changed audit count: expected %, got %',
@@ -436,7 +436,7 @@ BEGIN
   INSERT INTO auth.users (id, email, encrypted_password)
   VALUES (v_user, v_email, 'test-password-initial');
 
-  INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+  INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
   SELECT v_user, p_change_type, clock_timestamp() - p_event_age
   FROM generate_series(1, p_seed_count);
 
@@ -451,7 +451,7 @@ BEGIN
   END IF;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user AND change_type = p_change_type;
   IF v_events <> p_seed_count + 1 THEN
     RAISE EXCEPTION 'Expired events should permit change and add one event; expected %, got %',
@@ -479,11 +479,11 @@ BEGIN
   VALUES (v_user, v_email, v_password);
 
   IF p_blocked_type = 'email' THEN
-    INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+    INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
     SELECT v_user, 'email', clock_timestamp() - interval '1 hour'
     FROM generate_series(1, 2);
   ELSE
-    INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+    INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
     SELECT v_user, 'password', clock_timestamp() - interval '1 hour'
     FROM generate_series(1, 4);
   END IF;
@@ -509,9 +509,9 @@ BEGIN
   END IF;
 
   SELECT count(*) INTO v_email_events
-  FROM private.account_change_events WHERE user_id = v_user AND change_type = 'email';
+  FROM account_security.account_change_events WHERE user_id = v_user AND change_type = 'email';
   SELECT count(*) INTO v_password_events
-  FROM private.account_change_events WHERE user_id = v_user AND change_type = 'password';
+  FROM account_security.account_change_events WHERE user_id = v_user AND change_type = 'password';
 
   IF p_blocked_type = 'email' AND (v_email_events <> 2 OR v_password_events <> 0) THEN
     RAISE EXCEPTION 'Email-rejected combined update changed audit records';
@@ -585,7 +585,7 @@ BEGIN
   END IF;
 
   SELECT count(*) INTO v_events
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = v_user;
   IF v_events <> 0 THEN
     RAISE EXCEPTION 'Downstream failure left % audit events behind', v_events;
@@ -654,7 +654,7 @@ if [[ ! "$CONCURRENCY_USER" =~ ^[0-9a-fA-F-]{36}$ ]]; then
 fi
 
 "${PSQL[@]}" -c "
-  INSERT INTO private.account_change_events (user_id, change_type, changed_at)
+  INSERT INTO account_security.account_change_events (user_id, change_type, changed_at)
   VALUES ('${CONCURRENCY_USER}'::uuid, 'email', clock_timestamp() - interval '1 hour');
 " >/dev/null
 
@@ -779,7 +779,7 @@ fi
 
 FINAL_EVENT_COUNT="$("${PSQL[@]}" -Atc "
   SELECT count(*)
-  FROM private.account_change_events
+  FROM account_security.account_change_events
   WHERE user_id = '${CONCURRENCY_USER}'::uuid
     AND change_type = 'email';
 ")"

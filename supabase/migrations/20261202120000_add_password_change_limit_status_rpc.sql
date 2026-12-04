@@ -38,7 +38,7 @@ begin
       where changed_at >= v_now - interval '31 days'
     )
   into v_24h, v_14d, v_31d
-  from private.account_change_events
+  from account_security.account_change_events
   where user_id = v_user_id
     and change_type = 'password'
     and changed_at >= v_now - interval '31 days';

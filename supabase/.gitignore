@@ -8,6 +8,3 @@
 .env.*.local
 .link.json
 .link.json.*.tmp
-.supabase.lock
-.supabase.lock.*.tmp
-.supabase.lock.lease
