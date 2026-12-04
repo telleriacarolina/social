@@ -1,64 +1,12 @@
 "use server";
 
 import type { AuthActionState } from "@/app/auth/actions";
+import { getAppUrl } from "@/lib/app-url";
 import { createClient } from "@/lib/supabase/server";
 
 function getFormValue(formData: FormData, name: string): string {
   const value = formData.get(name);
   return typeof value === "string" ? value : "";
-}
-
-function getAppUrl(): string {
-  // Use the deployment that initiated the request for every Vercel Preview.
-  if (process.env.VERCEL_ENV === "preview") {
-    const deploymentUrl = process.env.VERCEL_URL;
-
-    if (!deploymentUrl) {
-      throw new Error("Vercel Preview URL is not configured.");
-    }
-
-    // VERCEL_URL is a hostname without protocol or path.
-    // Only allow Vercel-generated deployment hostnames.
-    const previewUrl = new URL(`https://${deploymentUrl}`);
-
-    if (
-      previewUrl.protocol !== "https:" ||
-      previewUrl.hostname !== deploymentUrl ||
-      !previewUrl.hostname.endsWith(".vercel.app") ||
-      previewUrl.port ||
-      previewUrl.pathname !== "/" ||
-      previewUrl.search ||
-      previewUrl.hash ||
-      previewUrl.username ||
-      previewUrl.password
-    ) {
-      throw new Error("Vercel Preview URL is invalid.");
-    }
-
-    return previewUrl.origin;
-  }
-
-  // Production and local development use the configured application URL.
-  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
-
-  if (!configuredUrl) {
-    throw new Error("Application URL is not configured.");
-  }
-
-  const url = new URL(configuredUrl);
-
-  const isLocalhost =
-    url.hostname === "localhost" || url.hostname === "127.0.0.1";
-
-  if (url.protocol !== "https:" && !(isLocalhost && url.protocol === "http:")) {
-    throw new Error("Application URL must use HTTPS.");
-  }
-
-  if (url.username || url.password) {
-    throw new Error("Application URL must not contain credentials.");
-  }
-
-  return url.origin;
 }
 
 function getSafeEmailChangeError(error: unknown): string {
@@ -114,7 +62,7 @@ export async function changeEmailAction(
   }
 
   try {
-    const appUrl = getAppUrl();
+    const appUrl = getAppUrl({ allowVercelPreview: true });
     const supabase = await createClient();
 
     const { data: claimsData, error: claimsError } =

@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 
+import { getAppUrl } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
 import { createClient } from "@/lib/supabase/server";
 
@@ -67,31 +68,6 @@ function getSafeNextPath(value: string): string {
   }
 
   return "/profile";
-}
-
-function getAppUrl(): string {
-  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
-
-  if (!configuredUrl) {
-    throw new Error("Application URL is not configured.");
-  }
-
-  const url = new URL(configuredUrl);
-
-  const isHttps = url.protocol === "https:";
-  const isLocalHttp =
-    url.protocol === "http:" &&
-    (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-
-  if (url.username || url.password) {
-    throw new Error("Application URL must not contain credentials.");
-  }
-
-  if (!isHttps && !isLocalHttp) {
-    throw new Error("Application URL must use HTTPS.");
-  }
-
-  return url.origin;
 }
 
 export async function signInAction(
