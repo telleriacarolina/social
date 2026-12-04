@@ -20,6 +20,8 @@
 -- Keep account-change records outside the API-exposed public schema.
 create schema if not exists private;
 
+alter schema private owner to postgres;
+
 revoke all on schema private from public;
 revoke all on schema private from anon, authenticated, service_role;
 
@@ -49,6 +51,7 @@ create index account_change_events_user_type_time_idx
     changed_at desc
   );
 
+alter table private.account_change_events owner to postgres;
 alter table private.account_change_events enable row level security;
 
 -- No application role may read or modify the audit records directly.
@@ -199,6 +202,9 @@ begin
   return new;
 end;
 $$;
+
+-- Ensure the trigger and audit object execute under the trusted migration owner.
+alter function private.enforce_account_change_limits() owner to postgres;
 
 -- The function is intended to run only through the Auth database trigger.
 revoke all on function private.enforce_account_change_limits()

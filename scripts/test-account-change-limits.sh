@@ -14,7 +14,8 @@ export PGHOST PGPORT PGUSER PGDATABASE
 LOCAL_TEST_TARGET=false
 CI_TEST_TARGET=false
 
-if [[ "$PGHOST" == "/tmp" && "$PGPORT" == "55432" ]]; then
+if [[ ( "$PGHOST" == "/tmp" && "$PGPORT" == "55432" ) ||
+      ( "$PGHOST" == "/var/run/postgresql" && "$PGPORT" == "5432" ) ]]; then
   LOCAL_TEST_TARGET=true
 fi
 
@@ -124,6 +125,52 @@ BEGIN
 
   IF to_regprocedure('public.get_current_password_change_limit(uuid)') IS NOT NULL THEN
     RAISE EXCEPTION 'Unexpected user-ID accepting RPC overload exists';
+  END IF;
+
+  IF (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'private')
+     <> 'postgres' THEN
+    RAISE EXCEPTION 'private schema must be owned by postgres';
+  END IF;
+
+  IF (SELECT pg_get_userbyid(relowner)
+      FROM pg_class
+      WHERE oid = 'private.account_change_events'::regclass)
+     <> 'postgres' THEN
+    RAISE EXCEPTION 'account-change audit table must be owned by postgres';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_class
+    WHERE oid = 'private.account_change_events'::regclass
+      AND relrowsecurity
+  ) THEN
+    RAISE EXCEPTION 'account-change audit table must enable RLS';
+  END IF;
+
+  IF (SELECT pg_get_userbyid(p.proowner)
+      FROM pg_proc p
+      WHERE p.oid = v_trigger_oid)
+     <> 'postgres' THEN
+    RAISE EXCEPTION 'rate-limit trigger function must be owned by postgres';
+  END IF;
+
+  IF (SELECT pg_get_userbyid(p.proowner)
+      FROM pg_proc p
+      WHERE p.oid = v_rpc_oid)
+     <> 'postgres' THEN
+    RAISE EXCEPTION 'password-limit RPC must be owned by postgres';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger t
+    WHERE t.tgrelid = 'auth.users'::regclass
+      AND t.tgname = 'enforce_account_change_limits'
+      AND NOT t.tgisinternal
+      AND t.tgtype & 2 <> 0
+  ) THEN
+    RAISE EXCEPTION 'BEFORE trigger enforce_account_change_limits is missing';
   END IF;
 
   -- App roles must not access the private schema, audit table, or trigger function.
