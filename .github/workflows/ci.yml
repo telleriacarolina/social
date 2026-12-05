@@ -84,10 +84,10 @@ jobs:
       - name: Apply account-change rate-limit migrations
         run: |
           psql -X -v ON_ERROR_STOP=1 \
-            -f supabase/migrations/20261122133305_enforce_account_change_limits.sql
+            -f supabase/migrations/20261205224046_enforce_account_change_limits.sql
 
           psql -X -v ON_ERROR_STOP=1 \
-            -f supabase/migrations/20261202120000_add_password_change_limit_status_rpc.sql
+            -f supabase/migrations/20261205224051_add_password_change_limit_status_rpc.sql
 
       - name: Run existing account-change rate-limit regression tests
         run: |
