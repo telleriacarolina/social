@@ -1,7 +1,7 @@
 
 # Social
 
-### All Your Social Worlds. One Place.
+## All Your Social Worlds. One Place
 
 Social is an all-in-one social networking platform designed to bring people, content, communities, and conversations together.
 
@@ -22,6 +22,7 @@ Identity verification is intended to help establish trust while protecting users
 ## Planned Features
 
 ### User Accounts and Identity Verification
+
 - User registration and authentication.
 - Secure login and session management.
 - Identity verification through a dedicated verification provider.
@@ -29,6 +30,7 @@ Identity verification is intended to help establish trust while protecting users
 - Account settings and privacy controls.
 
 ### Social Feed and Content Sharing
+
 - Share photos, videos, and written posts.
 - Create and manage personal posts.
 - Discover content from other users.
@@ -36,30 +38,35 @@ Identity verification is intended to help establish trust while protecting users
 - Follow other users and build connections.
 
 ### Social Discovery
+
 - Explore content based on interests.
 - Discover users and communities.
 - Connect and share links to supported external social platforms.
 - Find new interests and meaningful connections.
 
 ### Private and Group Messaging
+
 - One-to-one private conversations.
 - Group messaging.
 - Real-time messaging capabilities.
 - Conversation and notification management.
 
 ### Communities
+
 - Create and join communities.
 - Participate in interest-based discussions.
 - Manage community memberships.
 - Build spaces around shared interests.
 
 ### Notifications
+
 - Notifications for interactions and activity.
 - New message notifications.
 - Community updates.
 - Account and security notifications.
 
 ### External Social Integrations
+
 - Connect supported external social accounts.
 - Share links to external content.
 - Provide integration points for future platform connections.
@@ -71,7 +78,7 @@ Identity verification is intended to help establish trust while protecting users
 The planned foundation uses the following technologies:
 
 | Technology | Purpose |
-|---|---|
+| --- | --- |
 | Next.js | Web application and routing |
 | React | User interface |
 | TypeScript | Type safety |
@@ -188,7 +195,7 @@ Development will proceed in stages:
 
 ## Development Status
 
-<badge color="warning">Foundation stage</badge>
+### Foundation stage
 
 The initial Next.js application foundation and Supabase authentication/database infrastructure have been implemented. The broader social networking features remain under development and should not be considered production-ready until their implementation and security validation are complete.
 
