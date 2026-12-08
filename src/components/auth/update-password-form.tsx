@@ -23,6 +23,23 @@ export function UpdatePasswordForm() {
 
       <form action={formAction} className="form-stack">
         <div className="form-field">
+          <label className="form-label" htmlFor="currentPassword">
+            Current password
+          </label>
+          <input
+            className="form-control"
+            id="currentPassword"
+            name="currentPassword"
+            type="password"
+            autoComplete="current-password"
+          />
+          <p className="page-description">
+            Required when changing your password while signed in. Leave blank
+            if you are using a password-reset link.
+          </p>
+        </div>
+
+        <div className="form-field">
           <label className="form-label" htmlFor="password">
             New password
           </label>

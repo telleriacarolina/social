@@ -298,10 +298,16 @@ describe("updatePasswordAction", () => {
   function createPasswordForm(
     password = "NewStrongPassword123!",
     confirmation = password,
+    currentPassword?: string,
   ) {
     const formData = new FormData();
     formData.set("password", password);
     formData.set("confirmPassword", confirmation);
+
+    if (currentPassword !== undefined) {
+      formData.set("currentPassword", currentPassword);
+    }
+
     return formData;
   }
 
@@ -337,6 +343,79 @@ describe("updatePasswordAction", () => {
         "The password for your Social account was changed.",
       ),
     });
+  });
+
+  it("passes the supplied current password to Supabase Auth", async () => {
+    const { updateUserMock } = createPasswordUpdateClient();
+
+    await expect(
+      updatePasswordAction(
+        {},
+        createPasswordForm(
+          "NewStrongPassword123!",
+          "NewStrongPassword123!",
+          "ExistingPassword123!",
+        ),
+      ),
+    ).rejects.toThrow("NEXT_REDIRECT:/profile?password=updated");
+
+    expect(updateUserMock).toHaveBeenCalledWith({
+      password: "NewStrongPassword123!",
+      current_password: "ExistingPassword123!",
+    });
+  });
+
+  it("returns a safe error when the current password is required", async () => {
+    const authError = Object.assign(
+      new Error("Current password is required"),
+      { code: "current_password_required" },
+    );
+
+    const { updateUserMock } = createPasswordUpdateClient({
+      updateError: authError,
+    });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(),
+    );
+
+    expect(result.error).toBe(
+      "Enter your current password to change it.",
+    );
+    expect(updateUserMock).toHaveBeenCalledWith({
+      password: "NewStrongPassword123!",
+    });
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("returns a safe error when the current password is incorrect", async () => {
+    const authError = Object.assign(
+      new Error("Current password is invalid"),
+      { code: "current_password_invalid" },
+    );
+
+    const { updateUserMock } = createPasswordUpdateClient({
+      updateError: authError,
+    });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(
+        "NewStrongPassword123!",
+        "NewStrongPassword123!",
+        "IncorrectPassword123!",
+      ),
+    );
+
+    expect(result.error).toBe(
+      "Your current password is incorrect.",
+    );
+    expect(updateUserMock).toHaveBeenCalledWith({
+      password: "NewStrongPassword123!",
+      current_password: "IncorrectPassword123!",
+    });
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
   it("does not use an email address supplied in form data", async () => {

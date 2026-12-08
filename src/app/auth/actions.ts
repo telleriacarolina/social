@@ -197,6 +197,25 @@ export async function requestPasswordResetAction(
   }
 }
 
+function getSafeCurrentPasswordError(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+
+  const code = (error as { code?: unknown }).code;
+
+  switch (code) {
+    case "current_password_required":
+      return "Enter your current password to change it.";
+
+    case "current_password_invalid":
+      return "Your current password is incorrect.";
+
+    default:
+      return null;
+  }
+}
+
 function getSafePasswordChangeLimitMessage(
   limitCode: unknown,
 ): string | null {
@@ -221,6 +240,7 @@ export async function updatePasswordAction(
 ): Promise<AuthActionState> {
   const password = getFormValue(formData, "password");
   const confirmation = getFormValue(formData, "confirmPassword");
+  const currentPassword = getFormValue(formData, "currentPassword");
 
   if (password.length < 8) {
     return { error: "Your password must be at least 8 characters." };
@@ -284,9 +304,21 @@ export async function updatePasswordAction(
       // A user lookup failure must not block a valid password update.
     }
 
-    const { error } = await supabase.auth.updateUser({ password });
+    const { error } = await supabase.auth.updateUser({
+      password,
+      ...(currentPassword
+        ? { current_password: currentPassword }
+        : {}),
+    });
 
     if (error) {
+      const currentPasswordMessage =
+        getSafeCurrentPasswordError(error);
+
+      if (currentPasswordMessage) {
+        return { error: currentPasswordMessage };
+      }
+
       // Supabase Auth may wrap the database trigger exception in a generic
       // Auth error. Recheck the caller's status through the scoped RPC.
       const limitMessage = await getPasswordChangeLimitMessage();
