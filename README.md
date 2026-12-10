@@ -1,7 +1,7 @@
 
 # Social
 
-### All Your Social Worlds. One Place.
+## All Your Social Worlds. One Place
 
 Social is an all-in-one social networking platform designed to bring people, content, communities, and conversations together.
 
@@ -22,6 +22,7 @@ Identity verification is intended to help establish trust while protecting users
 ## Planned Features
 
 ### User Accounts and Identity Verification
+
 - User registration and authentication.
 - Secure login and session management.
 - Identity verification through a dedicated verification provider.
@@ -29,6 +30,7 @@ Identity verification is intended to help establish trust while protecting users
 - Account settings and privacy controls.
 
 ### Social Feed and Content Sharing
+
 - Share photos, videos, and written posts.
 - Create and manage personal posts.
 - Discover content from other users.
@@ -36,30 +38,35 @@ Identity verification is intended to help establish trust while protecting users
 - Follow other users and build connections.
 
 ### Social Discovery
+
 - Explore content based on interests.
 - Discover users and communities.
 - Connect and share links to supported external social platforms.
 - Find new interests and meaningful connections.
 
 ### Private and Group Messaging
+
 - One-to-one private conversations.
 - Group messaging.
 - Real-time messaging capabilities.
 - Conversation and notification management.
 
 ### Communities
+
 - Create and join communities.
 - Participate in interest-based discussions.
 - Manage community memberships.
 - Build spaces around shared interests.
 
 ### Notifications
+
 - Notifications for interactions and activity.
 - New message notifications.
 - Community updates.
 - Account and security notifications.
 
 ### External Social Integrations
+
 - Connect supported external social accounts.
 - Share links to external content.
 - Provide integration points for future platform connections.
@@ -71,7 +78,7 @@ Identity verification is intended to help establish trust while protecting users
 The planned foundation uses the following technologies:
 
 | Technology | Purpose |
-|---|---|
+| --- | --- |
 | Next.js | Web application and routing |
 | React | User interface |
 | TypeScript | Type safety |
@@ -188,7 +195,7 @@ Development will proceed in stages:
 
 ## Development Status
 
-<badge color="warning">Foundation stage</badge>
+### Foundation stage
 
 The initial Next.js application foundation and Supabase authentication/database infrastructure have been implemented. The broader social networking features remain under development and should not be considered production-ready until their implementation and security validation are complete.
 
@@ -239,9 +246,10 @@ The `/api/health` endpoint is a basic application liveness check. It does not ve
 ### Server-only application email (Resend)
 
 The reusable `sendEmail({ to, subject, text })` helper in
-`src/lib/email/resend.ts` uses native server-side fetch. Import it only from
-trusted server application code. Its `server-only` boundary prevents client
-imports; it is not a Server Action or a public email endpoint.
+`src/lib/email/index.ts` sends application email through Resend. Import it
+only from trusted server application code. Its
+`server-only` boundary prevents client imports; it is not a Server Action or
+a public email endpoint.
 
 Do not expose arbitrary recipients through a route or form. Callers must
 authorize the business operation and choose the recipient server-side.
@@ -302,15 +310,18 @@ replacement.
 
 | Variable | Purpose |
 | --- | --- |
+| `RESEND_ALLOW_TEST_SENDER` | Preview-only Resend test-sender opt-in; false by default |
 | `RESEND_API_KEY` | Resend API key with permission to send email |
 | `RESEND_FROM_EMAIL` | Sender email address on a domain verified in Resend |
 
-The helper requires both variables. It trims surrounding whitespace from the
-API key and rejects missing or invalid configuration before making a request.
+The Resend transport requires both Resend variables. It trims surrounding
+whitespace from the API key and rejects missing or invalid configuration
+before making a request.
 
-Do not use `onboarding@resend.dev` as a production sender. The helper rejects
-the Resend test domain. Actual delivery requires a verified sending domain
-and a valid sender address accepted by Resend.
+Do not use `onboarding@resend.dev` as a production sender. The Resend
+transport rejects the test domain outside its explicitly permitted Preview
+configuration. Actual delivery requires a verified sending domain and a
+valid sender address accepted by Resend.
 
 #### Helper behavior and limitations
 
@@ -322,15 +333,52 @@ status.
 It does not log credentials, message content, or provider responses. It does
 not automatically retry requests, avoiding accidental duplicate messages.
 
-This PR provides reusable email infrastructure only. It does not add a public
-email endpoint, signup notification, or application-specific email trigger.
-A trusted server-side caller must be implemented separately before an
-application workflow can send messages.
+#### Account-security email workflows
 
-Supabase signup confirmation, password reset, and existing Supabase Auth
-email behavior remain unchanged.
+Social uses two separate email systems for account security:
 
-Automated mailer tests mock `fetch`; they do not send real emails.
+- **Supabase Auth emails** are generated by Supabase Auth. These include
+  password-recovery messages and email-change verification messages. They are
+  delivered through the SMTP provider configured for the Supabase
+  environment. In local development, the Supabase local stack routes Auth
+  email through its local email-testing service.
+- **Application email** is sent by Social's server-only Resend helper. After
+  a successful password update, Social attempts a best-effort security
+  notification to the authenticated account's email address. A Resend delivery
+  failure does not undo the password update.
+
+Email changes use Supabase Auth's double-confirmation workflow. The current
+and new email addresses must be confirmed before the account email changes.
+The email-change verification messages are Supabase Auth messages, not
+Resend application notifications.
+
+Password-reset requests do not count as password changes by themselves. A
+successful password reset does count when Supabase Auth updates the password,
+and it is subject to the same database-enforced password-change limits as a
+password update initiated from the authenticated account flow.
+
+#### Server-enforced account-change limits
+
+The database enforces rolling limits on completed account changes:
+
+| Operation | Rolling 24 hours | Rolling 14 days | Rolling 31 days |
+| --- | ---: | ---: | ---: |
+| Email changes | 2 | 4 | 5 |
+| Password changes | 4 | 8 | 10 |
+
+Only successful changes are recorded. Email changes are counted when the
+verified email address is actually changed; password changes are counted when
+the stored password hash changes. The database trigger enforces the limits
+within the Auth update transaction and serializes concurrent changes for the
+same user. The audit records are stored in a restricted security schema and
+are not directly accessible to ordinary application roles.
+
+#### Verification notes
+
+The account-security email workflows have been manually checked in local
+development: password-recovery email delivery, the Resend password-change
+notification, and Supabase Auth email-change verification. Automated mailer
+tests mock Resend requests; they do not send real emails.
 
 Contributions, ideas, bug reports, and suggestions are welcome as the project develops.
 

@@ -2,6 +2,8 @@
 
 import { redirect } from "next/navigation";
 
+import { getAppUrl } from "@/lib/app-url";
+import { sendEmail } from "@/lib/email";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthActionState = {
@@ -66,26 +68,6 @@ function getSafeNextPath(value: string): string {
   }
 
   return "/profile";
-}
-
-function getAppUrl(): string {
-  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
-
-  if (!configuredUrl) {
-    throw new Error("Application URL is not configured.");
-  }
-
-  const url = new URL(configuredUrl);
-
-  if (
-    url.protocol !== "https:" &&
-    url.hostname !== "localhost" &&
-    url.hostname !== "127.0.0.1"
-  ) {
-    throw new Error("Application URL must use HTTPS.");
-  }
-
-  return url.origin;
 }
 
 export async function signInAction(
@@ -215,12 +197,50 @@ export async function requestPasswordResetAction(
   }
 }
 
+function getSafeCurrentPasswordError(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+
+  const code = (error as { code?: unknown }).code;
+
+  switch (code) {
+    case "current_password_required":
+      return "Enter your current password to change it.";
+
+    case "current_password_invalid":
+      return "Your current password is incorrect.";
+
+    default:
+      return null;
+  }
+}
+
+function getSafePasswordChangeLimitMessage(
+  limitCode: unknown,
+): string | null {
+  switch (limitCode) {
+    case "PASSWORD_CHANGE_LIMIT_24H":
+      return "You have reached the password-change limit for the last 24 hours.";
+
+    case "PASSWORD_CHANGE_LIMIT_14D":
+      return "You have reached the password-change limit for the last 14 days.";
+
+    case "PASSWORD_CHANGE_LIMIT_31D":
+      return "You have reached the password-change limit for the last 31 days.";
+
+    default:
+      return null;
+  }
+}
+
 export async function updatePasswordAction(
   _previousState: AuthActionState,
   formData: FormData,
 ): Promise<AuthActionState> {
   const password = getFormValue(formData, "password");
   const confirmation = getFormValue(formData, "confirmPassword");
+  const currentPassword = getFormValue(formData, "currentPassword");
 
   if (password.length < 8) {
     return { error: "Your password must be at least 8 characters." };
@@ -243,12 +263,90 @@ export async function updatePasswordAction(
       };
     }
 
-    const { error } = await supabase.auth.updateUser({ password });
+    // This lookup is informational only. The database trigger remains the
+    // authoritative check and protects concurrent password updates.
+    const getPasswordChangeLimitMessage =
+      async (): Promise<string | null> => {
+        try {
+          const { data, error } = await supabase.rpc(
+            "get_current_password_change_limit",
+          );
+
+          if (error) {
+            return null;
+          }
+
+          return getSafePasswordChangeLimitMessage(data);
+        } catch {
+          return null;
+        }
+      };
+
+    // Avoid attempting an update when the caller is already over a limit.
+    // If this lookup fails, continue: the database trigger still enforces it.
+    const preflightLimitMessage =
+      await getPasswordChangeLimitMessage();
+
+    if (preflightLimitMessage) {
+      return { error: preflightLimitMessage };
+    }
+
+    let accountEmail: string | undefined;
+
+    try {
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
+
+      if (!userError) {
+        accountEmail = userData.user?.email;
+      }
+    } catch {
+      // A user lookup failure must not block a valid password update.
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      password,
+      ...(currentPassword
+        ? { current_password: currentPassword }
+        : {}),
+    });
 
     if (error) {
+      const currentPasswordMessage =
+        getSafeCurrentPasswordError(error);
+
+      if (currentPasswordMessage) {
+        return { error: currentPasswordMessage };
+      }
+
+      // Supabase Auth may wrap the database trigger exception in a generic
+      // Auth error. Recheck the caller's status through the scoped RPC.
+      const limitMessage = await getPasswordChangeLimitMessage();
+
       return {
-        error: "Unable to update your password. Please try again.",
+        error:
+          limitMessage ??
+          "Unable to update your password. Please try again.",
       };
+    }
+
+    // Notification delivery is best-effort and cannot undo a password change.
+    if (accountEmail) {
+      try {
+        await sendEmail({
+          to: accountEmail,
+          subject: "Your password was changed",
+          text:
+            "The password for your Social account was changed. " +
+            "If you made this change, no further action is needed. " +
+            "If you did not change your password, visit the sign-in page " +
+            "and use the password reset option to secure your account.",
+        });
+      } catch {
+        console.error(
+          "[auth] password-change notification delivery failed",
+        );
+      }
     }
   } catch {
     return {
