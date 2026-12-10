@@ -1,4 +1,3 @@
-
 DO $test$
 DECLARE
   v_email text;
@@ -10,7 +9,7 @@ DECLARE
   v_case integer;
   v_expected_message text;
 BEGIN
-  FOR v_case IN 1..3 LOOP
+  FOR v_case IN 1..4 LOOP
     v_email :=
       'account-deletion-window-' ||
       v_case::text || '-' ||
@@ -48,7 +47,7 @@ BEGIN
 
       v_expected_message := 'ACCOUNT_DELETION_LIMIT_30D';
 
-    ELSE
+    ELSIF v_case = 3 THEN
       INSERT INTO account_security.account_deletion_events
         (email_fingerprint, deleted_at)
       VALUES
@@ -61,6 +60,14 @@ BEGIN
         (v_fingerprint, v_now - interval '210 days');
 
       v_expected_message := 'ACCOUNT_DELETION_LIMIT_365D';
+
+    ELSE
+      INSERT INTO account_security.account_deletion_events
+        (email_fingerprint, deleted_at)
+      VALUES
+        (v_fingerprint, v_now - interval '1 hour');
+
+      v_expected_message := 'ACCOUNT_DELETION_LIMIT_24H';
     END IF;
 
     v_rejected := false;
@@ -104,6 +111,7 @@ BEGIN
     DELETE FROM account_security.account_deletion_events
     WHERE email_fingerprint = v_fingerprint;
 
+    -- This cleanup deletion should now succeed.
     DELETE FROM auth.users
     WHERE id = v_user_id;
 
@@ -113,6 +121,6 @@ BEGIN
   END LOOP;
 
   RAISE NOTICE
-    'PASS: 14-day, 30-day, and 365-day limits.';
+    'PASS: 24-hour, 14-day, 30-day, and 365-day limits.';
 END;
 $test$;
