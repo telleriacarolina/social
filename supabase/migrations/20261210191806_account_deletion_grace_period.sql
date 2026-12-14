@@ -317,6 +317,7 @@ begin
     for update of d skip locked
   )
   update account_security.pending_account_deletions d
+  set
     state = 'processing',
     lease_token = extensions.gen_random_uuid(),
     lease_until = v_now + interval '15 minutes',
