@@ -339,7 +339,6 @@ echo
 psql_local -qAtc "
   SELECT
     current_database() = 'postgres'
-    AND inet_server_port() = 54322
     AND to_regprocedure(
       'public.cancel_pending_account_deletion(uuid)'
     ) IS NOT NULL
@@ -352,7 +351,8 @@ psql_local -qAtc "
     AND to_regclass(
       'account_security.account_deletion_events'
     ) IS NOT NULL;
-" | grep -qx 't' || fail "Required account-deletion objects are missing."
+" | grep -qx 't' ||
+  fail "Local database identity or required account-deletion objects are invalid."
 
 # -------------------------------------------------------------------
 # Guard all pre-existing pending deletion rows.

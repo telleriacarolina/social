@@ -29,6 +29,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Run TypeScript checks
+        run: npm run typecheck
+
       - name: Run ESLint
         run: npm run lint
 
@@ -37,9 +40,6 @@ jobs:
 
       - name: Build application
         run: npm run build
-
-      - name: Run TypeScript checks
-        run: npm run typecheck
 
   account-change-rate-limits:
     name: Test account-change rate limits
