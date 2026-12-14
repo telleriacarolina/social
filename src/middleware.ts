@@ -29,7 +29,7 @@ function copyCookies(
   return destination;
 }
 
-export async function proxy(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -81,7 +81,7 @@ export async function proxy(request: NextRequest) {
     await supabase.rpc("is_account_active");
 
   if (accountStateError) {
-    console.error("[proxy] Account-state verification failed.");
+    console.error("[middleware] Account-state verification failed.");
 
     const unavailable = NextResponse.json(
       { error: "Account access could not be verified. Please try again." },

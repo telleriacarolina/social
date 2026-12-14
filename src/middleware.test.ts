@@ -9,7 +9,7 @@ vi.mock("@supabase/ssr", () => ({
   createServerClient: createServerClientMock,
 }));
 
-import { proxy } from "@/proxy";
+import { middleware } from "@/middleware";
 
 function makeRequest(path = "/profile") {
   return new NextRequest(`https://social.example.com${path}`);
@@ -68,7 +68,7 @@ function configureSupabase(options: {
   );
 }
 
-describe("proxy account enforcement", () => {
+describe("middleware account enforcement", () => {
   const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const originalKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
@@ -95,7 +95,7 @@ describe("proxy account enforcement", () => {
   it("continues when Supabase configuration is missing", async () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 
-    const response = await proxy(makeRequest());
+    const response = await middleware(makeRequest());
 
     expect(response.status).toBe(200);
     expect(createServerClientMock).not.toHaveBeenCalled();
@@ -104,7 +104,7 @@ describe("proxy account enforcement", () => {
   it("allows anonymous requests to continue", async () => {
     configureSupabase({ claims: null });
 
-    const response = await proxy(makeRequest());
+    const response = await middleware(makeRequest());
 
     expect(response.status).toBe(200);
   });
@@ -115,7 +115,7 @@ describe("proxy account enforcement", () => {
       claimsError: new Error("Invalid session"),
     });
 
-    const response = await proxy(makeRequest());
+    const response = await middleware(makeRequest());
 
     expect(response.status).toBe(200);
   });
@@ -123,7 +123,7 @@ describe("proxy account enforcement", () => {
   it("allows authenticated users with active accounts", async () => {
     configureSupabase({ active: true });
 
-    const response = await proxy(makeRequest("/profile"));
+    const response = await middleware(makeRequest("/profile"));
 
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
@@ -132,7 +132,7 @@ describe("proxy account enforcement", () => {
   it("redirects pending accounts to the deletion-pending page", async () => {
     configureSupabase({ active: false });
 
-    const response = await proxy(makeRequest("/profile"));
+    const response = await middleware(makeRequest("/profile"));
 
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe(
@@ -146,7 +146,7 @@ describe("proxy account enforcement", () => {
       rpcError: new Error("Database unavailable"),
     });
 
-    const response = await proxy(makeRequest("/profile"));
+    const response = await middleware(makeRequest("/profile"));
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({
@@ -160,7 +160,7 @@ describe("proxy account enforcement", () => {
       refreshCookie: true,
     });
 
-    const response = await proxy(makeRequest("/profile"));
+    const response = await middleware(makeRequest("/profile"));
 
     expect(response.status).toBe(307);
     expect(response.cookies.get("sb-test-token")?.value).toBe(
@@ -174,7 +174,7 @@ describe("proxy account enforcement", () => {
       refreshCookie: true,
     });
 
-    const response = await proxy(makeRequest("/profile"));
+    const response = await middleware(makeRequest("/profile"));
 
     expect(response.status).toBe(503);
     expect(response.cookies.get("sb-test-token")?.value).toBe(
@@ -194,7 +194,7 @@ describe("proxy account enforcement", () => {
   ])("does not run the account-state RPC for public path %s", async (path) => {
     configureSupabase({ active: false });
 
-    const response = await proxy(makeRequest(path));
+    const response = await middleware(makeRequest(path));
 
     expect(response.status).toBe(200);
   });
