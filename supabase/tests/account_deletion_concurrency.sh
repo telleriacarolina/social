@@ -19,11 +19,20 @@ export PGPASSWORD="${PGPASSWORD:-postgres}"
 export PAGER=cat
 export PSQL_PAGER=cat
 
-if [[ "$PGHOST" != "127.0.0.1" ||
-      "$PGPORT" != "54322" ||
-      "$PGDATABASE" != "postgres" ]]; then
-  echo "REFUSED: only local Supabase at 127.0.0.1:54322/postgres is allowed." >&2
-  exit 1
+if [[ "${ACCOUNT_DELETION_TEST_CI:-}" == "true" ]]; then
+  if [[ "$PGHOST" != "127.0.0.1" ||
+        "$PGPORT" != "5432" ||
+        "$PGDATABASE" != "social_account_deletion_test" ]]; then
+    echo "REFUSED: CI mode only allows the isolated account-deletion database." >&2
+    exit 1
+  fi
+else
+  if [[ "$PGHOST" != "127.0.0.1" ||
+        "$PGPORT" != "54322" ||
+        "$PGDATABASE" != "postgres" ]]; then
+    echo "REFUSED: only local Supabase at 127.0.0.1:54322/postgres is allowed." >&2
+    exit 1
+  fi
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -170,7 +179,7 @@ new_fixture() {
     fail "Invalid fixture deadline mode: $deadline_mode"
   fi
 
-  user_id="$(psql_local -qAtc "SELECT gen_random_uuid();")"
+  user_id="$(psql_local -qAtc "SELECT extensions.gen_random_uuid();")"
   email="${prefix}-${user_id}@example.invalid"
 
   psql_local -q -v user_id="$user_id" -v email="$email" \
@@ -338,7 +347,7 @@ echo "=== Account deletion concurrency regression tests ==="
 echo
 psql_local -qAtc "
   SELECT
-    current_database() = 'postgres'
+    current_database() = '$PGDATABASE'
     AND to_regprocedure(
       'public.cancel_pending_account_deletion(uuid)'
     ) IS NOT NULL

@@ -22,6 +22,7 @@ CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 
 CREATE SCHEMA auth;
 CREATE SCHEMA vault;
+CREATE SCHEMA storage;
 CREATE SCHEMA account_security AUTHORIZATION postgres;
 
 -- Support Supabase's JWT subject lookup used by auth.uid().
@@ -52,6 +53,16 @@ CREATE TABLE auth.users (
   email text,
   created_at timestamptz,
   updated_at timestamptz
+);
+
+-- Minimal application tables needed by the restrictive RLS policies in
+-- the account-deletion grace-period migration.
+CREATE TABLE public.profiles (
+  id uuid PRIMARY KEY
+);
+
+CREATE TABLE storage.objects (
+  id uuid PRIMARY KEY
 );
 
 -- Minimal Vault fixture used by the account-deletion migration.

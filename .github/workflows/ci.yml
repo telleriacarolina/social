@@ -153,6 +153,12 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261210154456_enforce_account_deletion_limits_v2.sql
 
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261210191806_account_deletion_grace_period.sql
+
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261214090000_harden_account_deletion_leases.sql
+
       - name: Test account-deletion rolling windows
         run: |
           psql -X -v ON_ERROR_STOP=1 \
@@ -162,3 +168,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/tests/account_deletion_rollback.sql
+
+      - name: Test account-deletion lease lifecycle
+        run: |
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/account_deletion_leases.sql
+
+      - name: Test account-deletion lease concurrency
+        env:
+          ACCOUNT_DELETION_TEST_CI: "true"
+        run: |
+          bash -n supabase/tests/account_deletion_concurrency.sh
+          bash supabase/tests/account_deletion_concurrency.sh
