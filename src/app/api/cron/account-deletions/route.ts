@@ -15,17 +15,10 @@ type AccountDeletionClaim = {
 };
 
 function isAuthorized(request: Request): boolean {
-  if (request.headers.get("x-vercel-cron") === "1") {
-    return true;
-  }
-
   const secret = process.env.CRON_SECRET;
 
   if (!secret || secret.length < 16) {
-    return (
-      request.headers.get("user-agent") === "vercel-cron/1.0" &&
-      request.headers.get("x-vercel-cron-schedule") === "17 3 * * *"
-    );
+    return false;
   }
 
   const supplied = Buffer.from(
@@ -35,10 +28,7 @@ function isAuthorized(request: Request): boolean {
   const expected = Buffer.from(`Bearer ${secret}`, "utf8");
 
   return (
-    (supplied.length === expected.length &&
-      timingSafeEqual(supplied, expected)) ||
-    (request.headers.get("user-agent") === "vercel-cron/1.0" &&
-      request.headers.get("x-vercel-cron-schedule") === "17 3 * * *")
+    supplied.length === expected.length && timingSafeEqual(supplied, expected)
   );
 }
 

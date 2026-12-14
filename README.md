@@ -162,6 +162,7 @@ SUPABASE_SERVICE_ROLE_KEY=
 
 # Application
 NEXT_PUBLIC_APP_URL=
+CRON_SECRET=
 
 # Optional identity verification provider
 IDENTITY_VERIFICATION_API_KEY=
@@ -224,8 +225,10 @@ Configure these variables in Vercel for Preview and Production:
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key |
+| `CRON_SECRET` | Yes | Credential Vercel sends when invoking scheduled jobs |
 
 Only add privileged server-side credentials when a future server-side feature actually requires them. Never prefix secrets with `NEXT_PUBLIC_`.
+Vercel automatically sends `CRON_SECRET` in the `Authorization` header for cron requests.
 
 ### Deployment verification
 
