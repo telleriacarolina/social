@@ -1,13 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createClientMock, redirectMock, sendEmailMock } = vi.hoisted(() => ({
+const {
+  createClientMock,
+  createAdminClientMock,
+  redirectMock,
+  sendEmailMock,
+} = vi.hoisted(() => ({
   createClientMock: vi.fn(),
+  createAdminClientMock: vi.fn(),
   redirectMock: vi.fn(),
   sendEmailMock: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: createClientMock,
+}));
+
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: createAdminClientMock,
 }));
 
 vi.mock("@/lib/email", () => ({

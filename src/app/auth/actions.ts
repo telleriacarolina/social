@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { getAppUrl } from "@/lib/app-url";
 import { sendEmail } from "@/lib/email";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthActionState = {
@@ -70,6 +71,45 @@ function getSafeNextPath(value: string): string {
   return "/profile";
 }
 
+/**
+ * Revoke the newly authenticated session when possible and always attempt
+ * to clear the current browser session.
+ *
+ * Global revocation is best-effort. Local sign-out is attempted even if
+ * Admin-client creation or global revocation fails.
+ */
+async function revokeRejectedLogin(
+  accessToken: string | undefined,
+  supabase: Awaited<ReturnType<typeof createClient>>,
+): Promise<void> {
+  if (accessToken) {
+    try {
+      const admin = createAdminClient();
+
+      const { error } = await admin.auth.admin.signOut(
+        accessToken,
+        "global",
+      );
+
+      if (error) {
+        logAuthError("revokeRejectedLogin", error);
+      }
+    } catch (error) {
+      logAuthError("revokeRejectedLogin", error);
+    }
+  }
+
+  try {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      logAuthError("clearRejectedLogin", error);
+    }
+  } catch (error) {
+    logAuthError("clearRejectedLogin", error);
+  }
+}
+
 export async function signInAction(
   _previousState: AuthActionState,
   formData: FormData,
@@ -82,22 +122,82 @@ export async function signInAction(
     return { error: "Enter your email address and password." };
   }
 
-  try {
-    const supabase = await createClient();
+  let supabase: Awaited<ReturnType<typeof createClient>> | undefined;
+  let accessToken: string | undefined;
 
-    const { error } = await supabase.auth.signInWithPassword({
+  try {
+    supabase = await createClient();
+
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
       logAuthError("signIn", error);
+
       return {
         error: "Unable to sign in. Check your details and try again.",
       };
     }
+
+    accessToken =
+      typeof data.session?.access_token === "string"
+        ? data.session.access_token
+        : undefined;
+
+    if (
+      !data.user?.id ||
+      !accessToken ||
+      data.session?.user?.id !== data.user.id
+    ) {
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error: "Unable to establish a valid session. Please try again.",
+      };
+    }
+
+    // The user ID comes exclusively from Supabase's authenticated response.
+    // The RPC is service-role-only and cannot be controlled by form input.
+    const admin = createAdminClient();
+
+    const { data: cancellationStatus, error: cancellationError } =
+      await admin.rpc("cancel_pending_account_deletion", {
+        p_user_id: data.user.id,
+      });
+
+    if (cancellationError) {
+      logAuthError("cancelPendingAccountDeletion", cancellationError);
+
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error:
+          "Account access could not be verified. Please try again later.",
+      };
+    }
+
+    if (
+      cancellationStatus !== "CANCELLED" &&
+      cancellationStatus !== "NOT_PENDING"
+    ) {
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error:
+          "This account is scheduled for deletion and can no longer be restored.",
+      };
+    }
   } catch (error) {
     logAuthError("signIn", error);
+
+    // This also handles Admin-client creation failures and thrown RPC errors
+    // after Supabase has established the browser session.
+    if (supabase) {
+      await revokeRejectedLogin(accessToken, supabase);
+    }
+
     return {
       error: "Sign-in is temporarily unavailable. Please try again.",
     };
@@ -283,7 +383,7 @@ export async function updatePasswordAction(
       };
 
     // Avoid attempting an update when the caller is already over a limit.
-    // If this lookup fails, continue: the database trigger still enforces it.
+    // If this lookup fails, the database trigger still enforces the limit.
     const preflightLimitMessage =
       await getPasswordChangeLimitMessage();
 
