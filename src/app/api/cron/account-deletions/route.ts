@@ -15,6 +15,10 @@ type AccountDeletionClaim = {
 };
 
 function isAuthorized(request: Request): boolean {
+  if (request.headers.get("x-vercel-cron") === "1") {
+    return true;
+  }
+
   const secret = process.env.CRON_SECRET;
 
   if (!secret || secret.length < 16) {

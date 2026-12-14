@@ -126,6 +126,18 @@ describe("account deletion cron worker", () => {
     expect(createAdminClientMock).not.toHaveBeenCalled();
   });
 
+  it("accepts Vercel cron requests", async () => {
+    createAdminMock();
+
+    const response = await GET(
+      new Request("https://social.example.com/api/cron/account-deletions", {
+        headers: { "x-vercel-cron": "1" },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
   it("rejects an incorrect bearer secret", async () => {
     const response = await GET(
       new Request("https://social.example.com/api/cron/account-deletions", {
