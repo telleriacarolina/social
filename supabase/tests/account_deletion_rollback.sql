@@ -31,10 +31,10 @@ DO $test$
 DECLARE
   v_email text :=
     'account-deletion-rollback-' ||
-    pg_catalog.gen_random_uuid()::text ||
+    extensions.gen_random_uuid()::text ||
     '@example.invalid';
 
-  v_user_id uuid := pg_catalog.gen_random_uuid();
+  v_user_id uuid := extensions.gen_random_uuid();
   v_fingerprint bytea;
   v_message text;
   v_rejection_caught boolean := false;
