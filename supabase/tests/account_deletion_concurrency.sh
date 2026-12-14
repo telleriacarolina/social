@@ -352,7 +352,7 @@ psql_local -qAtc "
     AND to_regclass(
       'account_security.account_deletion_events'
     ) IS NOT NULL;
-" | grep -qx 't' ||
+" | grep -qx 't' || fail "Required account-deletion objects are missing."
 
 # -------------------------------------------------------------------
 # Guard all pre-existing pending deletion rows.
