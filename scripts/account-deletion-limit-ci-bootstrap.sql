@@ -74,7 +74,7 @@ SECURITY DEFINER
 SET search_path = ''
 AS $function$
 DECLARE
-  v_id uuid := pg_catalog.gen_random_uuid();
+  v_id uuid := extensions.gen_random_uuid();
 BEGIN
   INSERT INTO vault.decrypted_secrets (
     name,
