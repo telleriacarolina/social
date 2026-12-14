@@ -317,9 +317,8 @@ begin
     for update of d skip locked
   )
   update account_security.pending_account_deletions d
-  set
     state = 'processing',
-    lease_token = pg_catalog.gen_random_uuid(),
+    lease_token = extensions.gen_random_uuid(),
     lease_until = v_now + interval '15 minutes',
     attempt_count = d.attempt_count + 1,
     next_attempt_at = null
