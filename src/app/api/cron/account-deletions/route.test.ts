@@ -126,12 +126,37 @@ describe("account deletion cron worker", () => {
     expect(createAdminClientMock).not.toHaveBeenCalled();
   });
 
-  it("rejects requests that spoof Vercel cron headers", async () => {
+  it("rejects a spoofed x-vercel-cron header", async () => {
+    const response = await GET(
+      new Request("https://social.example.com/api/cron/account-deletions", {
+        headers: { "x-vercel-cron": "1" },
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(createAdminClientMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects spoofed Vercel cron user-agent and schedule headers", async () => {
     const response = await GET(
       new Request("https://social.example.com/api/cron/account-deletions", {
         headers: {
           "user-agent": "vercel-cron/1.0",
+          "x-vercel-cron-schedule": "17 3 * * *",
+        },
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(createAdminClientMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects spoofed Vercel headers even when all are supplied", async () => {
+    const response = await GET(
+      new Request("https://social.example.com/api/cron/account-deletions", {
+        headers: {
           "x-vercel-cron": "1",
+          "user-agent": "vercel-cron/1.0",
           "x-vercel-cron-schedule": "17 3 * * *",
         },
       }),
@@ -152,7 +177,16 @@ describe("account deletion cron worker", () => {
     expect(createAdminClientMock).not.toHaveBeenCalled();
   });
 
-  it("rejects a missing or too-short configured secret", async () => {
+  it("rejects requests when CRON_SECRET is missing", async () => {
+    delete process.env.CRON_SECRET;
+
+    const response = await GET(authorizedRequest());
+
+    expect(response.status).toBe(401);
+    expect(createAdminClientMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects requests when CRON_SECRET is too short", async () => {
     process.env.CRON_SECRET = "short";
 
     const response = await GET(authorizedRequest());

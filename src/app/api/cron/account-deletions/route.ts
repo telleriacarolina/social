@@ -17,6 +17,9 @@ type AccountDeletionClaim = {
 function isAuthorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
 
+  // Never allow cron-identifying headers to act as credentials.
+  // A configured, sufficiently long secret and an exact bearer token
+  // are required for every invocation.
   if (!secret || secret.length < 16) {
     return false;
   }
@@ -28,7 +31,8 @@ function isAuthorized(request: Request): boolean {
   const expected = Buffer.from(`Bearer ${secret}`, "utf8");
 
   return (
-    supplied.length === expected.length && timingSafeEqual(supplied, expected)
+    supplied.length === expected.length &&
+    timingSafeEqual(supplied, expected)
   );
 }
 
