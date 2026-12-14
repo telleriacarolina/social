@@ -13,10 +13,10 @@ BEGIN
     v_email :=
       'account-deletion-window-' ||
       v_case::text || '-' ||
-      pg_catalog.gen_random_uuid()::text ||
+      extensions.gen_random_uuid()::text ||
       '@example.invalid';
 
-    v_user_id := pg_catalog.gen_random_uuid();
+    v_user_id := extensions.gen_random_uuid();
 
     INSERT INTO auth.users (
       id, email, created_at, updated_at
