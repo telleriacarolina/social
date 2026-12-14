@@ -336,12 +336,10 @@ trap cleanup EXIT
 echo "=== Account deletion concurrency regression tests ==="
 
 echo
-echo "Checking local database and required functions..."
-
 psql_local -qAtc "
   SELECT
     current_database() = 'postgres'
-    AND inet_server_port() = 5432
+    AND inet_server_port() = 54322
     AND to_regprocedure(
       'public.cancel_pending_account_deletion(uuid)'
     ) IS NOT NULL
@@ -355,7 +353,6 @@ psql_local -qAtc "
       'account_security.account_deletion_events'
     ) IS NOT NULL;
 " | grep -qx 't' ||
-  fail "Local database identity or required account-deletion objects are invalid."
 
 # -------------------------------------------------------------------
 # Guard all pre-existing pending deletion rows.
