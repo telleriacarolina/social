@@ -23,7 +23,7 @@ export async function createClient() {
           });
         } catch {
           // Server Components cannot write cookies.
-          // The Next.js middleware handles session refreshes.
+          // The Next.js proxy handles session refreshes.
         }
       },
     },

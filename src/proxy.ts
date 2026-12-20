@@ -14,7 +14,9 @@ const PUBLIC_PATHS = [
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some(
-    (path) => pathname === path || (path !== "/" && pathname.startsWith(`${path}/`)),
+    (path) =>
+      pathname === path ||
+      (path !== "/" && pathname.startsWith(`${path}/`)),
   );
 }
 
@@ -29,15 +31,29 @@ function copyCookies(
   return destination;
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
+  const pathname = request.nextUrl.pathname;
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   if (!supabaseUrl || !supabaseKey) {
-    // Preserve local builds that intentionally do not configure Supabase.
-    return supabaseResponse;
+    // Public routes remain accessible without Supabase configuration.
+    if (isPublicPath(pathname)) {
+      return supabaseResponse;
+    }
+
+    // Preserve local development and test behavior.
+    if (process.env.NODE_ENV !== "production") {
+      return supabaseResponse;
+    }
+
+    // Protected routes must fail closed in Production.
+    return NextResponse.json(
+      { error: "Account access could not be verified. Please try again." },
+      { status: 503 },
+    );
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
@@ -67,8 +83,6 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
-  const pathname = request.nextUrl.pathname;
-
   // A pending user must be able to reach the login page to authenticate
   // and cancel deletion before the deadline.
   if (isPublicPath(pathname)) {
@@ -81,7 +95,7 @@ export async function middleware(request: NextRequest) {
     await supabase.rpc("is_account_active");
 
   if (accountStateError) {
-    console.error("[middleware] Account-state verification failed.");
+    console.error("[proxy] Account-state verification failed.");
 
     const unavailable = NextResponse.json(
       { error: "Account access could not be verified. Please try again." },
