@@ -23,8 +23,8 @@ function copyCookies(
   source: NextResponse,
   destination: NextResponse,
 ): NextResponse {
-  for (const cookie of source.headers.getSetCookie()) {
-    destination.headers.append("set-cookie", cookie);
+  for (const cookie of source.cookies.getAll()) {
+    destination.cookies.set(cookie);
   }
 
   return destination;
