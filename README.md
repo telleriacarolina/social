@@ -225,9 +225,12 @@ Configure these variables in Vercel for Preview and Production:
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Supabase server-side credential for privileged operations |
 | `CRON_SECRET` | Yes | Credential Vercel sends when invoking scheduled jobs |
+| `RESEND_API_KEY` | Yes | Resend API key for sending password-change notifications |
+| `RESEND_FROM_EMAIL` | Yes | Verified sender address for password-change notifications |
 
-Only add privileged server-side credentials when a future server-side feature actually requires them. Never prefix secrets with `NEXT_PUBLIC_`.
+Only add additional privileged server-side credentials for optional features that require them. Never prefix secrets with `NEXT_PUBLIC_`.
 Vercel automatically sends `CRON_SECRET` in the `Authorization` header for cron requests.
 
 ### Deployment verification
