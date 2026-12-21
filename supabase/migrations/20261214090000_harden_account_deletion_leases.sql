@@ -69,25 +69,37 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_updated integer;
+  v_now timestamptz;
+  v_lease_until timestamptz;
+  v_delete_after timestamptz;
 begin
   if p_user_id is null or p_lease_token is null then
     return false;
   end if;
 
-  update account_security.pending_account_deletions d
-  set lease_until = v_now + interval '15 minutes'
+  select d.lease_until, d.delete_after
+  into v_lease_until, v_delete_after
+  from account_security.pending_account_deletions d
   where d.user_id = p_user_id
     and d.state = 'processing'
     and d.lease_token = p_lease_token
-    and d.lease_until > v_now
-    and d.delete_after <= v_now;
+  for update;
 
-  get diagnostics v_updated = row_count;
+  if not found then
+    return false;
+  end if;
 
-  return v_updated = 1;
-end;
+  v_now := pg_catalog.clock_timestamp();
+
+  if v_lease_until <= v_now or v_delete_after > v_now then
+    return false;
+  end if;
+
+  update account_security.pending_account_deletions d
+  set lease_until = v_now + interval '15 minutes'
+  where d.user_id = p_user_id;
+
+  return true;
 $$;
 
 alter function public.renew_account_deletion_claim(uuid, uuid)
