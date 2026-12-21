@@ -162,7 +162,6 @@ SUPABASE_SERVICE_ROLE_KEY=
 
 # Application
 NEXT_PUBLIC_APP_URL=
-CRON_SECRET=
 
 # Optional identity verification provider
 IDENTITY_VERIFICATION_API_KEY=
