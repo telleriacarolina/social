@@ -253,6 +253,10 @@ describe("updatePasswordAction", () => {
       signInError?: Error | null;
       signInUserId?: string;
       signInSessionUserId?: string;
+      claims?: {
+        sub?: string;
+        amr?: Array<{ method: string }>;
+      };
       rpcResponses?: Array<{
         data: unknown;
         error: Error | null;
@@ -269,6 +273,10 @@ describe("updatePasswordAction", () => {
       signInError = null,
       signInUserId = "authenticated-user-id",
       signInSessionUserId = "authenticated-user-id",
+      claims = {
+        sub: "authenticated-user-id",
+        amr: [{ method: "recovery" }],
+      },
     } = options;
     const rpcResponses = [...(options.rpcResponses ?? [])];
 
@@ -282,7 +290,7 @@ describe("updatePasswordAction", () => {
     });
 
     const getClaimsMock = vi.fn().mockResolvedValue({
-      data: { claims: { sub: "authenticated-user-id" } },
+      data: { claims },
       error: null,
     });
 
@@ -309,10 +317,6 @@ describe("updatePasswordAction", () => {
       error: updateError,
     });
 
-    const adminUpdateUserByIdMock = vi.fn().mockResolvedValue({
-      error: null,
-    });
-
     createClientMock.mockResolvedValue({
       auth: {
         getClaims: getClaimsMock,
@@ -323,20 +327,11 @@ describe("updatePasswordAction", () => {
       rpc: rpcMock,
     });
 
-    createAdminClientMock.mockReturnValue({
-      auth: {
-        admin: {
-          updateUserById: adminUpdateUserByIdMock,
-        },
-      },
-    });
-
     return {
       getClaimsMock,
       getUserMock,
       signInWithPasswordMock,
       updateUserMock,
-      adminUpdateUserByIdMock,
       rpcMock,
     };
   }
@@ -379,6 +374,7 @@ describe("updatePasswordAction", () => {
     expect(getUserMock).toHaveBeenCalledOnce();
     expect(updateUserMock).toHaveBeenCalledWith({
       password: "NewStrongPassword123!",
+      current_password: undefined,
     });
 
     expect(sendEmailMock).toHaveBeenCalledOnce();
@@ -392,7 +388,7 @@ describe("updatePasswordAction", () => {
   });
 
   it("reauthenticates with the supplied current password before updating", async () => {
-    const { signInWithPasswordMock, updateUserMock, adminUpdateUserByIdMock } =
+    const { signInWithPasswordMock, updateUserMock } =
       createPasswordUpdateClient();
 
     await expect(
@@ -410,13 +406,33 @@ describe("updatePasswordAction", () => {
       email: accountEmail,
       password: "ExistingPassword123!",
     });
-    expect(adminUpdateUserByIdMock).toHaveBeenCalledWith(
-      "authenticated-user-id",
-      {
-        password: "NewStrongPassword123!",
-      },
+    expect(updateUserMock).toHaveBeenCalledWith({
+      password: "NewStrongPassword123!",
+      current_password: "ExistingPassword123!",
+    });
+  });
+
+  it("requires the current password for a non-recovery session", async () => {
+    const { getUserMock, updateUserMock, rpcMock } =
+      createPasswordUpdateClient({
+        claims: {
+          sub: "authenticated-user-id",
+          amr: [{ method: "password" }],
+        },
+      });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(),
     );
+
+    expect(result.error).toBe(
+      "Enter your current password to change it.",
+    );
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(getUserMock).not.toHaveBeenCalled();
     expect(updateUserMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
   it("returns a safe error when current-password reauthentication cannot start", async () => {

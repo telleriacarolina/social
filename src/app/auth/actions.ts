@@ -363,6 +363,28 @@ export async function updatePasswordAction(
       };
     }
 
+    const claims = claimsData.claims as {
+      sub?: unknown;
+      amr?: unknown;
+    };
+
+    const claimedUserId =
+      typeof claims.sub === "string" ? claims.sub : undefined;
+    const isRecoverySession =
+      Array.isArray(claims.amr) &&
+      claims.amr.some(
+        (method) =>
+          typeof method === "object" &&
+          method !== null &&
+          (method as { method?: unknown }).method === "recovery",
+      );
+
+    if (!currentPassword && !isRecoverySession) {
+      return {
+        error: "Enter your current password to change it.",
+      };
+    }
+
     // This lookup is informational only. The database trigger remains the
     // authoritative check and protects concurrent password updates.
     const getPasswordChangeLimitMessage =
@@ -391,21 +413,13 @@ export async function updatePasswordAction(
       return { error: preflightLimitMessage };
     }
 
-    const claims = claimsData.claims as {
-      sub?: unknown;
-    };
-
-    const claimedUserId =
-      typeof claims.sub === "string" ? claims.sub : undefined;
-
     let accountEmail: string | undefined;
-    let authenticatedUserId: string | undefined;
 
     if (currentPassword) {
       const { data: userData, error: userError } =
         await supabase.auth.getUser();
 
-      authenticatedUserId = userData.user?.id;
+      const authenticatedUserId = userData.user?.id;
       const authenticatedEmail = userData.user?.email;
 
       if (
@@ -450,25 +464,10 @@ export async function updatePasswordAction(
       }
     }
 
-    let error: unknown = null;
-
-    if (currentPassword) {
-      try {
-        const admin = createAdminClient();
-        const { error: adminError } =
-          await admin.auth.admin.updateUserById(
-            authenticatedUserId ?? "",
-            { password },
-          );
-        error = adminError;
-      } catch (adminError) {
-        error = adminError;
-      }
-    } else {
-      const { error: updateError } =
-        await supabase.auth.updateUser({ password });
-      error = updateError;
-    }
+    const { error } = await supabase.auth.updateUser({
+      password,
+      current_password: currentPassword || undefined,
+    });
 
     if (error) {
       const currentPasswordMessage =
