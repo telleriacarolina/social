@@ -399,12 +399,13 @@ export async function updatePasswordAction(
       typeof claims.sub === "string" ? claims.sub : undefined;
 
     let accountEmail: string | undefined;
+    let authenticatedUserId: string | undefined;
 
     if (currentPassword) {
       const { data: userData, error: userError } =
         await supabase.auth.getUser();
 
-      const authenticatedUserId = userData.user?.id;
+      authenticatedUserId = userData.user?.id;
       const authenticatedEmail = userData.user?.email;
 
       if (
@@ -449,9 +450,25 @@ export async function updatePasswordAction(
       }
     }
 
-    const { error } = await supabase.auth.updateUser({
-      password,
-    });
+    let error: unknown = null;
+
+    if (currentPassword) {
+      try {
+        const admin = createAdminClient();
+        const { error: adminError } =
+          await admin.auth.admin.updateUserById(
+            authenticatedUserId ?? "",
+            { password },
+          );
+        error = adminError;
+      } catch (adminError) {
+        error = adminError;
+      }
+    } else {
+      const { error: updateError } =
+        await supabase.auth.updateUser({ password });
+      error = updateError;
+    }
 
     if (error) {
       const currentPasswordMessage =

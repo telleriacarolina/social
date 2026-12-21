@@ -309,6 +309,10 @@ describe("updatePasswordAction", () => {
       error: updateError,
     });
 
+    const adminUpdateUserByIdMock = vi.fn().mockResolvedValue({
+      error: null,
+    });
+
     createClientMock.mockResolvedValue({
       auth: {
         getClaims: getClaimsMock,
@@ -319,11 +323,20 @@ describe("updatePasswordAction", () => {
       rpc: rpcMock,
     });
 
+    createAdminClientMock.mockReturnValue({
+      auth: {
+        admin: {
+          updateUserById: adminUpdateUserByIdMock,
+        },
+      },
+    });
+
     return {
       getClaimsMock,
       getUserMock,
       signInWithPasswordMock,
       updateUserMock,
+      adminUpdateUserByIdMock,
       rpcMock,
     };
   }
@@ -379,7 +392,7 @@ describe("updatePasswordAction", () => {
   });
 
   it("reauthenticates with the supplied current password before updating", async () => {
-    const { signInWithPasswordMock, updateUserMock } =
+    const { signInWithPasswordMock, updateUserMock, adminUpdateUserByIdMock } =
       createPasswordUpdateClient();
 
     await expect(
@@ -397,9 +410,13 @@ describe("updatePasswordAction", () => {
       email: accountEmail,
       password: "ExistingPassword123!",
     });
-    expect(updateUserMock).toHaveBeenCalledWith({
-      password: "NewStrongPassword123!",
-    });
+    expect(adminUpdateUserByIdMock).toHaveBeenCalledWith(
+      "authenticated-user-id",
+      {
+        password: "NewStrongPassword123!",
+      },
+    );
+    expect(updateUserMock).not.toHaveBeenCalled();
   });
 
   it("returns a safe error when current-password reauthentication cannot start", async () => {
