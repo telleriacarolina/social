@@ -238,7 +238,6 @@ describe("proxy account enforcement", () => {
     "/auth/callback",
     "/account/deletion-pending",
     "/api/health",
-    "/api/cron/account-deletions",
   ])("does not run the account-state RPC for public path %s", async (path) => {
     configureSupabase({ active: false });
 

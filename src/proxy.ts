@@ -9,7 +9,6 @@ const PUBLIC_PATHS = [
   "/auth/callback",
   "/account/deletion-pending",
   "/api/health",
-  "/api/cron/account-deletions",
 ];
 
 function isPublicPath(pathname: string): boolean {
