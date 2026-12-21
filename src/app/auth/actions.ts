@@ -2,6 +2,9 @@
 
 import { redirect } from "next/navigation";
 
+import { getAppUrl } from "@/lib/app-url";
+import { sendEmail } from "@/lib/email";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthActionState = {
@@ -68,24 +71,43 @@ function getSafeNextPath(value: string): string {
   return "/profile";
 }
 
-function getAppUrl(): string {
-  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL;
+/**
+ * Revoke the newly authenticated session when possible and always attempt
+ * to clear the current browser session.
+ *
+ * Global revocation is best-effort. Local sign-out is attempted even if
+ * Admin-client creation or global revocation fails.
+ */
+async function revokeRejectedLogin(
+  accessToken: string | undefined,
+  supabase: Awaited<ReturnType<typeof createClient>>,
+): Promise<void> {
+  if (accessToken) {
+    try {
+      const admin = createAdminClient();
 
-  if (!configuredUrl) {
-    throw new Error("Application URL is not configured.");
+      const { error } = await admin.auth.admin.signOut(
+        accessToken,
+        "global",
+      );
+
+      if (error) {
+        logAuthError("revokeRejectedLogin", error);
+      }
+    } catch (error) {
+      logAuthError("revokeRejectedLogin", error);
+    }
   }
 
-  const url = new URL(configuredUrl);
+  try {
+    const { error } = await supabase.auth.signOut();
 
-  if (
-    url.protocol !== "https:" &&
-    url.hostname !== "localhost" &&
-    url.hostname !== "127.0.0.1"
-  ) {
-    throw new Error("Application URL must use HTTPS.");
+    if (error) {
+      logAuthError("clearRejectedLogin", error);
+    }
+  } catch (error) {
+    logAuthError("clearRejectedLogin", error);
   }
-
-  return url.origin;
 }
 
 export async function signInAction(
@@ -100,22 +122,82 @@ export async function signInAction(
     return { error: "Enter your email address and password." };
   }
 
-  try {
-    const supabase = await createClient();
+  let supabase: Awaited<ReturnType<typeof createClient>> | undefined;
+  let accessToken: string | undefined;
 
-    const { error } = await supabase.auth.signInWithPassword({
+  try {
+    supabase = await createClient();
+
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
       logAuthError("signIn", error);
+
       return {
         error: "Unable to sign in. Check your details and try again.",
       };
     }
+
+    accessToken =
+      typeof data.session?.access_token === "string"
+        ? data.session.access_token
+        : undefined;
+
+    if (
+      !data.user?.id ||
+      !accessToken ||
+      data.session?.user?.id !== data.user.id
+    ) {
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error: "Unable to establish a valid session. Please try again.",
+      };
+    }
+
+    // The user ID comes exclusively from Supabase's authenticated response.
+    // The RPC is service-role-only and cannot be controlled by form input.
+    const admin = createAdminClient();
+
+    const { data: cancellationStatus, error: cancellationError } =
+      await admin.rpc("cancel_pending_account_deletion", {
+        p_user_id: data.user.id,
+      });
+
+    if (cancellationError) {
+      logAuthError("cancelPendingAccountDeletion", cancellationError);
+
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error:
+          "Account access could not be verified. Please try again later.",
+      };
+    }
+
+    if (
+      cancellationStatus !== "CANCELLED" &&
+      cancellationStatus !== "NOT_PENDING"
+    ) {
+      await revokeRejectedLogin(accessToken, supabase);
+
+      return {
+        error:
+          "This account is scheduled for deletion and can no longer be restored.",
+      };
+    }
   } catch (error) {
     logAuthError("signIn", error);
+
+    // This also handles Admin-client creation failures and thrown RPC errors
+    // after Supabase has established the browser session.
+    if (supabase) {
+      await revokeRejectedLogin(accessToken, supabase);
+    }
+
     return {
       error: "Sign-in is temporarily unavailable. Please try again.",
     };
@@ -215,12 +297,50 @@ export async function requestPasswordResetAction(
   }
 }
 
+function getSafeCurrentPasswordError(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+
+  const code = (error as { code?: unknown }).code;
+
+  switch (code) {
+    case "current_password_required":
+      return "Enter your current password to change it.";
+
+    case "current_password_invalid":
+      return "Your current password is incorrect.";
+
+    default:
+      return null;
+  }
+}
+
+function getSafePasswordChangeLimitMessage(
+  limitCode: unknown,
+): string | null {
+  switch (limitCode) {
+    case "PASSWORD_CHANGE_LIMIT_24H":
+      return "You have reached the password-change limit for the last 24 hours.";
+
+    case "PASSWORD_CHANGE_LIMIT_14D":
+      return "You have reached the password-change limit for the last 14 days.";
+
+    case "PASSWORD_CHANGE_LIMIT_31D":
+      return "You have reached the password-change limit for the last 31 days.";
+
+    default:
+      return null;
+  }
+}
+
 export async function updatePasswordAction(
   _previousState: AuthActionState,
   formData: FormData,
 ): Promise<AuthActionState> {
   const password = getFormValue(formData, "password");
   const confirmation = getFormValue(formData, "confirmPassword");
+  const currentPassword = getFormValue(formData, "currentPassword");
 
   if (password.length < 8) {
     return { error: "Your password must be at least 8 characters." };
@@ -243,12 +363,148 @@ export async function updatePasswordAction(
       };
     }
 
-    const { error } = await supabase.auth.updateUser({ password });
+    const claims = claimsData.claims as {
+      sub?: unknown;
+      amr?: unknown;
+    };
+
+    const claimedUserId =
+      typeof claims.sub === "string" ? claims.sub : undefined;
+    const isRecoverySession =
+      Array.isArray(claims.amr) &&
+      claims.amr.some(
+        (method) =>
+          typeof method === "object" &&
+          method !== null &&
+          (method as { method?: unknown }).method === "recovery",
+      );
+
+    if (!currentPassword && !isRecoverySession) {
+      return {
+        error: "Enter your current password to change it.",
+      };
+    }
+
+    // This lookup is informational only. The database trigger remains the
+    // authoritative check and protects concurrent password updates.
+    const getPasswordChangeLimitMessage =
+      async (): Promise<string | null> => {
+        try {
+          const { data, error } = await supabase.rpc(
+            "get_current_password_change_limit",
+          );
+
+          if (error) {
+            return null;
+          }
+
+          return getSafePasswordChangeLimitMessage(data);
+        } catch {
+          return null;
+        }
+      };
+
+    // Avoid attempting an update when the caller is already over a limit.
+    // If this lookup fails, the database trigger still enforces the limit.
+    const preflightLimitMessage =
+      await getPasswordChangeLimitMessage();
+
+    if (preflightLimitMessage) {
+      return { error: preflightLimitMessage };
+    }
+
+    let accountEmail: string | undefined;
+
+    if (currentPassword) {
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
+
+      const authenticatedUserId = userData.user?.id;
+      const authenticatedEmail = userData.user?.email;
+
+      if (
+        userError ||
+        !authenticatedUserId ||
+        !authenticatedEmail ||
+        (claimedUserId &&
+          authenticatedUserId !== claimedUserId)
+      ) {
+        return {
+          error: "Enter your current password to change it.",
+        };
+      }
+
+      const { data: signInData, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: authenticatedEmail,
+          password: currentPassword,
+        });
+
+      if (
+        signInError ||
+        signInData.user?.id !== authenticatedUserId ||
+        signInData.session?.user?.id !== authenticatedUserId
+      ) {
+        return {
+          error: "Your current password is incorrect.",
+        };
+      }
+
+      accountEmail = authenticatedEmail;
+    } else {
+      try {
+        const { data: userData, error: userError } =
+          await supabase.auth.getUser();
+
+        if (!userError) {
+          accountEmail = userData.user?.email;
+        }
+      } catch {
+        // A user lookup failure must not block a valid password update.
+      }
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      password,
+      current_password: currentPassword || undefined,
+    });
 
     if (error) {
+      const currentPasswordMessage =
+        getSafeCurrentPasswordError(error);
+
+      if (currentPasswordMessage) {
+        return { error: currentPasswordMessage };
+      }
+
+      // Supabase Auth may wrap the database trigger exception in a generic
+      // Auth error. Recheck the caller's status through the scoped RPC.
+      const limitMessage = await getPasswordChangeLimitMessage();
+
       return {
-        error: "Unable to update your password. Please try again.",
+        error:
+          limitMessage ??
+          "Unable to update your password. Please try again.",
       };
+    }
+
+    // Notification delivery is best-effort and cannot undo a password change.
+    if (accountEmail) {
+      try {
+        await sendEmail({
+          to: accountEmail,
+          subject: "Your password was changed",
+          text:
+            "The password for your Social account was changed. " +
+            "If you made this change, no further action is needed. " +
+            "If you did not change your password, visit the sign-in page " +
+            "and use the password reset option to secure your account.",
+        });
+      } catch {
+        console.error(
+          "[auth] password-change notification delivery failed",
+        );
+      }
     }
   } catch {
     return {
