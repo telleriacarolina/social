@@ -100,6 +100,7 @@ begin
   where d.user_id = p_user_id;
 
   return true;
+end;
 $$;
 
 alter function public.renew_account_deletion_claim(uuid, uuid)
