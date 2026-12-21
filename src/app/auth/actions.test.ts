@@ -250,6 +250,9 @@ describe("updatePasswordAction", () => {
       email?: string | undefined;
       updateError?: Error | null;
       userError?: Error | null;
+      signInError?: Error | null;
+      signInUserId?: string;
+      signInSessionUserId?: string;
       rpcResponses?: Array<{
         data: unknown;
         error: Error | null;
@@ -260,7 +263,13 @@ describe("updatePasswordAction", () => {
       ? options.email
       : accountEmail;
 
-    const { updateError = null, userError = null } = options;
+    const {
+      updateError = null,
+      userError = null,
+      signInError = null,
+      signInUserId = "authenticated-user-id",
+      signInSessionUserId = "authenticated-user-id",
+    } = options;
     const rpcResponses = [...(options.rpcResponses ?? [])];
 
     const rpcMock = vi.fn().mockImplementation(async () => {
@@ -284,6 +293,18 @@ describe("updatePasswordAction", () => {
       error: userError,
     });
 
+    const signInWithPasswordMock = vi.fn().mockResolvedValue({
+      data: {
+        user: signInUserId ? { id: signInUserId } : null,
+        session: signInSessionUserId
+          ? {
+              user: { id: signInSessionUserId },
+            }
+          : null,
+      },
+      error: signInError,
+    });
+
     const updateUserMock = vi.fn().mockResolvedValue({
       error: updateError,
     });
@@ -292,6 +313,7 @@ describe("updatePasswordAction", () => {
       auth: {
         getClaims: getClaimsMock,
         getUser: getUserMock,
+        signInWithPassword: signInWithPasswordMock,
         updateUser: updateUserMock,
       },
       rpc: rpcMock,
@@ -300,6 +322,7 @@ describe("updatePasswordAction", () => {
     return {
       getClaimsMock,
       getUserMock,
+      signInWithPasswordMock,
       updateUserMock,
       rpcMock,
     };
@@ -355,8 +378,9 @@ describe("updatePasswordAction", () => {
     });
   });
 
-  it("passes the supplied current password to Supabase Auth", async () => {
-    const { updateUserMock } = createPasswordUpdateClient();
+  it("reauthenticates with the supplied current password before updating", async () => {
+    const { signInWithPasswordMock, updateUserMock } =
+      createPasswordUpdateClient();
 
     await expect(
       updatePasswordAction(
@@ -369,45 +393,43 @@ describe("updatePasswordAction", () => {
       ),
     ).rejects.toThrow("NEXT_REDIRECT:/profile?password=updated");
 
+    expect(signInWithPasswordMock).toHaveBeenCalledWith({
+      email: accountEmail,
+      password: "ExistingPassword123!",
+    });
     expect(updateUserMock).toHaveBeenCalledWith({
       password: "NewStrongPassword123!",
-      current_password: "ExistingPassword123!",
     });
   });
 
-  it("returns a safe error when the current password is required", async () => {
-    const authError = Object.assign(
-      new Error("Current password is required"),
-      { code: "current_password_required" },
-    );
-
-    const { updateUserMock } = createPasswordUpdateClient({
-      updateError: authError,
-    });
+  it("returns a safe error when current-password reauthentication cannot start", async () => {
+    const { signInWithPasswordMock, updateUserMock } =
+      createPasswordUpdateClient({
+        email: undefined,
+      });
 
     const result = await updatePasswordAction(
       {},
-      createPasswordForm(),
+      createPasswordForm(
+        "NewStrongPassword123!",
+        "NewStrongPassword123!",
+        "ExistingPassword123!",
+      ),
     );
 
     expect(result.error).toBe(
       "Enter your current password to change it.",
     );
-    expect(updateUserMock).toHaveBeenCalledWith({
-      password: "NewStrongPassword123!",
-    });
+    expect(signInWithPasswordMock).not.toHaveBeenCalled();
+    expect(updateUserMock).not.toHaveBeenCalled();
     expect(sendEmailMock).not.toHaveBeenCalled();
   });
 
   it("returns a safe error when the current password is incorrect", async () => {
-    const authError = Object.assign(
-      new Error("Current password is invalid"),
-      { code: "current_password_invalid" },
-    );
-
-    const { updateUserMock } = createPasswordUpdateClient({
-      updateError: authError,
-    });
+    const { signInWithPasswordMock, updateUserMock } =
+      createPasswordUpdateClient({
+        signInError: new Error("Invalid login credentials"),
+      });
 
     const result = await updatePasswordAction(
       {},
@@ -421,10 +443,77 @@ describe("updatePasswordAction", () => {
     expect(result.error).toBe(
       "Your current password is incorrect.",
     );
-    expect(updateUserMock).toHaveBeenCalledWith({
-      password: "NewStrongPassword123!",
-      current_password: "IncorrectPassword123!",
+    expect(signInWithPasswordMock).toHaveBeenCalledWith({
+      email: accountEmail,
+      password: "IncorrectPassword123!",
     });
+    expect(updateUserMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("returns a safe error when reauthentication does not return the same user", async () => {
+    const { signInWithPasswordMock, updateUserMock } =
+      createPasswordUpdateClient({
+        signInUserId: "different-user-id",
+      });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(
+        "NewStrongPassword123!",
+        "NewStrongPassword123!",
+        "CurrentPassword123!",
+      ),
+    );
+
+    expect(result.error).toBe(
+      "Your current password is incorrect.",
+    );
+    expect(signInWithPasswordMock).toHaveBeenCalledOnce();
+    expect(updateUserMock).not.toHaveBeenCalled();
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("returns a safe error when claims and authenticated user do not match", async () => {
+    const updateUserMock = vi.fn();
+
+    createClientMock.mockResolvedValue({
+      auth: {
+        getClaims: vi.fn().mockResolvedValue({
+          data: { claims: { sub: "expected-user-id" } },
+          error: null,
+        }),
+        getUser: vi.fn().mockResolvedValue({
+          data: {
+            user: {
+              id: "different-user-id",
+              email: accountEmail,
+            },
+          },
+          error: null,
+        }),
+        signInWithPassword: vi.fn(),
+        updateUser: updateUserMock,
+      },
+      rpc: vi.fn().mockResolvedValue({
+        data: null,
+        error: null,
+      }),
+    });
+
+    const result = await updatePasswordAction(
+      {},
+      createPasswordForm(
+        "AnotherStrongPassword123!",
+        "AnotherStrongPassword123!",
+        "CurrentPassword123!",
+      ),
+    );
+
+    expect(result.error).toBe(
+      "Enter your current password to change it.",
+    );
+    expect(updateUserMock).not.toHaveBeenCalled();
     expect(sendEmailMock).not.toHaveBeenCalled();
   });
 

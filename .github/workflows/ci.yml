@@ -159,6 +159,9 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 \
             -f supabase/migrations/20261214090000_harden_account_deletion_leases.sql
 
+          psql -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261215120000_add_account_storage_cleanup_discovery.sql
+
       - name: Test account-deletion rolling windows
         run: |
           psql -X -v ON_ERROR_STOP=1 \

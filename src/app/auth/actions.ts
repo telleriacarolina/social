@@ -391,24 +391,66 @@ export async function updatePasswordAction(
       return { error: preflightLimitMessage };
     }
 
+    const claims = claimsData.claims as {
+      sub?: unknown;
+    };
+
+    const claimedUserId =
+      typeof claims.sub === "string" ? claims.sub : undefined;
+
     let accountEmail: string | undefined;
 
-    try {
+    if (currentPassword) {
       const { data: userData, error: userError } =
         await supabase.auth.getUser();
 
-      if (!userError) {
-        accountEmail = userData.user?.email;
+      const authenticatedUserId = userData.user?.id;
+      const authenticatedEmail = userData.user?.email;
+
+      if (
+        userError ||
+        !authenticatedUserId ||
+        !authenticatedEmail ||
+        (claimedUserId &&
+          authenticatedUserId !== claimedUserId)
+      ) {
+        return {
+          error: "Enter your current password to change it.",
+        };
       }
-    } catch {
-      // A user lookup failure must not block a valid password update.
+
+      const { data: signInData, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: authenticatedEmail,
+          password: currentPassword,
+        });
+
+      if (
+        signInError ||
+        signInData.user?.id !== authenticatedUserId ||
+        signInData.session?.user?.id !== authenticatedUserId
+      ) {
+        return {
+          error: "Your current password is incorrect.",
+        };
+      }
+
+      accountEmail = authenticatedEmail;
+    } else {
+      try {
+        const { data: userData, error: userError } =
+          await supabase.auth.getUser();
+
+        if (!userError) {
+          accountEmail = userData.user?.email;
+        }
+      } catch {
+        // A user lookup failure must not block a valid password update.
+      }
     }
 
     const { error } = await supabase.auth.updateUser({
       password,
-      ...(currentPassword
-        ? { current_password: currentPassword }
-        : {}),
     });
 
     if (error) {

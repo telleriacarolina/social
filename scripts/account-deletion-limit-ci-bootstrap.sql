@@ -62,7 +62,14 @@ CREATE TABLE public.profiles (
 );
 
 CREATE TABLE storage.objects (
-  id uuid PRIMARY KEY
+  id uuid PRIMARY KEY,
+  bucket_id text,
+  name text,
+  owner_id text,
+  version text,
+  archived_at timestamptz,
+  is_versioned boolean NOT NULL DEFAULT false,
+  is_delete_marker boolean NOT NULL DEFAULT false
 );
 
 -- Minimal Vault fixture used by the account-deletion migration.
